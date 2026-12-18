@@ -1,5 +1,6 @@
 package com.notex.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,8 @@ fun TrashScreen(
         notes.filter { it.deletedAt != null }.sortedByDescending { it.deletedAt }
     }
     var confirmEmpty by remember { mutableStateOf(false) }
+
+    BackHandler { onBack() }
 
     Scaffold(
         topBar = {
@@ -146,7 +149,7 @@ fun TrashScreen(
                                     )
                                 }
                                 IconButton(onClick = { onRestore(setOf(note.id)) }) {
-                                    Icon(Icons.Default.RestoreFromTrash, contentDescription = "Restore", tint = NoteXPalette.ElectricBlue)
+                                    Icon(Icons.Default.RestoreFromTrash, contentDescription = "Restore", tint = NoteXPalette.MiYellowDeep)
                                 }
                                 IconButton(onClick = { onDeleteForever(setOf(note.id)) }) {
                                     Icon(Icons.Default.DeleteForever, contentDescription = "Delete forever", tint = MaterialTheme.colorScheme.error)
@@ -198,12 +201,14 @@ fun HiddenVaultScreen(
         notes.filter { it.deletedAt == null && it.hidden }.sortedByDescending { it.updatedAt }
     }
 
+    BackHandler { onBack() }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = NoteXPalette.BrightCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = NoteXPalette.MiYellow, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Hidden Vault (${hiddenNotes.size})")
                     }
@@ -218,8 +223,8 @@ fun HiddenVaultScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onCreateHiddenNote,
-                containerColor = NoteXPalette.MidnightNavy,
-                contentColor = NoteXPalette.BrightCyan
+                containerColor = NoteXPalette.MiYellow,
+                contentColor = NoteXPalette.MiCharcoal
             ) {
                 Icon(Icons.Default.Add, contentDescription = "New Hidden Note")
             }
@@ -233,7 +238,7 @@ fun HiddenVaultScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
-                    Icon(Icons.Default.Lock, null, modifier = Modifier.size(48.dp), tint = NoteXPalette.ElectricBlue)
+                    Icon(Icons.Default.Lock, null, modifier = Modifier.size(48.dp), tint = NoteXPalette.MiYellow)
                     Spacer(Modifier.height(10.dp))
                     Text("No hidden notes yet", style = MaterialTheme.typography.titleMedium)
                     Text(

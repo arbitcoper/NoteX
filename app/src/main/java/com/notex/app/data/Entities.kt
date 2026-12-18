@@ -25,7 +25,14 @@ data class NoteEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val plainTextPreview: String = "",
-    val mediaIdsCsv: String = ""
+    val mediaIdsCsv: String = "",
+    // Precomputed summary fields so NotesHomeScreen never parses blocksJson on scroll/filter
+    val hasAudio: Boolean = false,
+    val hasDoodle: Boolean = false,
+    val checklistTotal: Int = 0,
+    val checklistDone: Int = 0,
+    val firstMediaId: String? = null,
+    val firstMediaMime: String? = null
 )
 
 @Entity(tableName = "folders")

@@ -13,55 +13,57 @@ import androidx.compose.ui.unit.sp
 import com.notex.app.model.ThemeMode
 
 object NoteXPalette {
-    val MidnightNavy = Color(0xFF04143B)
-    val DeepNavy = Color(0xFF081D4F)
-    val ElectricBlue = Color(0xFF0560F7)
-    val BrightCyan = Color(0xFF00D7EF)
-    val NearWhite = Color(0xFFF7F9FD)
-    val SoftBorder = Color(0xFFE2E8F5)
-    val MutedSlate = Color(0xFF64748B)
-    val DarkBg = Color(0xFF070D1B)
-    val DarkSurface = Color(0xFF0F172A)
-    val DarkSurfaceVariant = Color(0xFF17223B)
-    val DarkBorder = Color(0xFF243252)
+    // Exact Xiaomi / HyperOS Notes Golden Yellow Palette
+    val MiYellow = Color(0xFFFFAD08)
+    val MiYellowDeep = Color(0xFFE68900)
+    val MiYellowBright = Color(0xFFFFD54F)
+    val MiCharcoal = Color(0xFF17130B)
+    val MiCharcoalSurface = Color(0xFF241E12)
+    val NearWhite = Color(0xFFF7F7F7)
+    val SoftBorder = Color(0xFFE8E6DF)
+    val MutedSlate = Color(0xFF78716C)
+    val DarkBg = Color(0xFF0D0D0D)
+    val DarkSurface = Color(0xFF181818)
+    val DarkSurfaceVariant = Color(0xFF242424)
+    val DarkBorder = Color(0xFF2E2C26)
 }
 
 private val LightColors = lightColorScheme(
-    primary = NoteXPalette.ElectricBlue,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCEBFF),
-    onPrimaryContainer = NoteXPalette.MidnightNavy,
-    secondary = Color(0xFF0099B8),
+    primary = NoteXPalette.MiYellow,
+    onPrimary = Color(0xFF1A1405),
+    primaryContainer = Color(0xFFFFF1C7),
+    onPrimaryContainer = Color(0xFF2B1E00),
+    secondary = NoteXPalette.MiYellowDeep,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD4F6FD),
-    onSecondaryContainer = NoteXPalette.MidnightNavy,
-    tertiary = NoteXPalette.MidnightNavy,
+    secondaryContainer = Color(0xFFFFF8E1),
+    onSecondaryContainer = Color(0xFF2B1E00),
+    tertiary = NoteXPalette.MiCharcoal,
     background = NoteXPalette.NearWhite,
-    onBackground = Color(0xFF0F172A),
+    onBackground = Color(0xFF1A1A1A),
     surface = Color.White,
-    onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFEDF2FA),
-    onSurfaceVariant = Color(0xFF475569),
+    onSurface = Color(0xFF1A1A1A),
+    surfaceVariant = Color(0xFFEFEDE6),
+    onSurfaceVariant = Color(0xFF57534E),
     outline = NoteXPalette.SoftBorder,
     error = Color(0xFFDC2626)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF3B82F6),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF102A63),
-    onPrimaryContainer = Color(0xFFDCEBFF),
-    secondary = NoteXPalette.BrightCyan,
-    onSecondary = NoteXPalette.MidnightNavy,
-    secondaryContainer = Color(0xFF0C364A),
-    onSecondaryContainer = Color(0xFFCFF7FE),
-    tertiary = NoteXPalette.BrightCyan,
+    primary = NoteXPalette.MiYellow,
+    onPrimary = Color(0xFF1A1405),
+    primaryContainer = Color(0xFF3A2B05),
+    onPrimaryContainer = Color(0xFFFFE69C),
+    secondary = NoteXPalette.MiYellowBright,
+    onSecondary = Color(0xFF1A1405),
+    secondaryContainer = Color(0xFF2E240B),
+    onSecondaryContainer = Color(0xFFFFE69C),
+    tertiary = NoteXPalette.MiYellowBright,
     background = NoteXPalette.DarkBg,
-    onBackground = Color(0xFFF1F5F9),
+    onBackground = Color(0xFFF5F5F4),
     surface = NoteXPalette.DarkSurface,
-    onSurface = Color(0xFFF1F5F9),
+    onSurface = Color(0xFFF5F5F4),
     surfaceVariant = NoteXPalette.DarkSurfaceVariant,
-    onSurfaceVariant = Color(0xFF94A3B8),
+    onSurfaceVariant = Color(0xFFA8A29E),
     outline = NoteXPalette.DarkBorder,
     error = Color(0xFFF87171)
 )
@@ -70,7 +72,7 @@ private val NoteXTypography = Typography(
     headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 30.sp),
     titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 19.sp, lineHeight = 25.sp),
     titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
-    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp),
+    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 15.5.sp, lineHeight = 22.sp),
     bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 13.5.sp, lineHeight = 19.sp),
     labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
 )

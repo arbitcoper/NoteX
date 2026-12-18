@@ -554,7 +554,7 @@ class BackupManager(
         val barPaint = Paint().apply {
             shader = LinearGradient(
                 0f, 0f, width.toFloat(), 0f,
-                intArrayOf(0xFF04143B.toInt(), 0xFF0560F7.toInt(), 0xFF00D7EF.toInt()),
+                intArrayOf(0xFFE68900.toInt(), 0xFFFFAD08.toInt(), 0xFFFFD54F.toInt()),
                 null,
                 Shader.TileMode.CLAMP
             )

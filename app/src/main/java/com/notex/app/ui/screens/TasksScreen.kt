@@ -116,7 +116,7 @@ fun TasksScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.notex_ribbon),
+                    painter = painterResource(id = R.drawable.ic_notex_ribbon),
                     contentDescription = "NoteX Tasks",
                     modifier = Modifier.size(28.dp)
                 )
@@ -137,7 +137,7 @@ fun TasksScreen(
                         Icon(
                             Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = NoteXPalette.ElectricBlue.copy(alpha = 0.5f),
+                            tint = NoteXPalette.MiYellow.copy(alpha = 0.6f),
                             modifier = Modifier.size(56.dp)
                         )
                         Spacer(Modifier.height(10.dp))
@@ -211,8 +211,8 @@ fun TasksScreen(
 
         FloatingActionButton(
             onClick = { showComposer = true },
-            containerColor = NoteXPalette.ElectricBlue,
-            contentColor = Color.White,
+            containerColor = NoteXPalette.MiYellow,
+            contentColor = NoteXPalette.MiCharcoal,
             shape = CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -270,7 +270,7 @@ private fun TaskCard(
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (isHigh && !task.done) NoteXPalette.ElectricBlue.copy(alpha = 0.5f)
+            if (isHigh && !task.done) NoteXPalette.MiYellow.copy(alpha = 0.6f)
             else MaterialTheme.colorScheme.outline
         ),
         modifier = Modifier
@@ -285,7 +285,7 @@ private fun TaskCard(
                     Icon(
                         if (task.done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                         contentDescription = "Toggle task",
-                        tint = if (task.done) NoteXPalette.ElectricBlue else if (isHigh) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (task.done) NoteXPalette.MiYellow else if (isHigh) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Spacer(Modifier.width(6.dp))
@@ -314,14 +314,14 @@ private fun TaskCard(
                                     Icon(
                                         Icons.Default.Alarm,
                                         contentDescription = null,
-                                        tint = if (overdue) MaterialTheme.colorScheme.error else NoteXPalette.ElectricBlue,
+                                        tint = if (overdue) MaterialTheme.colorScheme.error else NoteXPalette.MiYellowDeep,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(Modifier.width(3.dp))
                                     Text(
                                         SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(task.dueAt)),
                                         fontSize = 11.5.sp,
-                                        color = if (overdue) MaterialTheme.colorScheme.error else NoteXPalette.ElectricBlue
+                                        color = if (overdue) MaterialTheme.colorScheme.error else NoteXPalette.MiYellowDeep
                                     )
                                 }
                             }

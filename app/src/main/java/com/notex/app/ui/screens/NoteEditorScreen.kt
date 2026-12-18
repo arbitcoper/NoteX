@@ -7,10 +7,7 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -18,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,7 +52,6 @@ import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
@@ -93,7 +90,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -108,6 +104,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -115,20 +112,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -150,7 +157,6 @@ import com.notex.app.model.NoteSkins
 import com.notex.app.model.SkinPattern
 import com.notex.app.model.TextAlignMode
 import com.notex.app.model.ThemeMode
-import com.notex.app.model.newId
 import com.notex.app.model.parseHexColorOrNull
 import com.notex.app.ui.theme.NoteXPalette
 import com.notex.app.ui.viewmodel.NoteXViewModel
@@ -162,8 +168,22 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val FORMAT_TEXT_COLORS = listOf(null, "#04143B", "#0560F7", "#00A6C4", "#DC2626", "#D97706", "#059669", "#7C3AED")
-private val FORMAT_HIGHLIGHT_COLORS = listOf(null, "#FEF08A", "#BAE6FD", "#BBF7D0", "#FECDD3", "#DDD6FE")
+private const val SENTINEL = "\u200B"
+private val FORMAT_TEXT_COLORS = listOf(null, "#1A1A1A", "#E68900", "#0560F7", "#DC2626", "#059669", "#7C3AED", "#64748B")
+private val FORMAT_HIGHLIGHT_COLORS = listOf(null, "#FEF08A", "#FED7AA", "#BAE6FD", "#BBF7D0", "#FECDD3")
+
+private fun BlockType.isTextual(): Boolean = when (this) {
+    BlockType.PARAGRAPH,
+    BlockType.HEADING1,
+    BlockType.HEADING2,
+    BlockType.HEADING3,
+    BlockType.CHECKLIST,
+    BlockType.BULLET,
+    BlockType.NUMBERED,
+    BlockType.QUOTE,
+    BlockType.CODE -> true
+    else -> false
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -181,6 +201,7 @@ fun NoteEditorScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
     val isDark = when (settings.theme) {
@@ -201,7 +222,10 @@ fun NoteEditorScreen(
     val undoHistory = remember { mutableStateListOf<List<NoteBlock>>() }
     val redoHistory = remember { mutableStateListOf<List<NoteBlock>>() }
 
+    val focusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     var focusedBlockId by remember { mutableStateOf(blocks.firstOrNull()?.id) }
+    var pendingFocusRequest by remember { mutableStateOf<Pair<String, Int>?>(null) } // blockId to cursorOffset
+
     var showSkinsSheet by remember { mutableStateOf(false) }
     var showFormatSheet by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
@@ -212,13 +236,11 @@ fun NoteEditorScreen(
     var showReminderDialog by remember { mutableStateOf(false) }
     var lightboxMediaFile by remember { mutableStateOf<File?>(null) }
 
-    // Voice recorder state
+    // Clean Voice recorder state (NO SpeechRecognizer during MediaRecorder -> zero Google tingle!)
     var isRecording by remember { mutableStateOf(false) }
     var recordSeconds by remember { mutableIntStateOf(0) }
-    var liveTranscript by remember { mutableStateOf("") }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var tempAudioFile by remember { mutableStateOf<File?>(null) }
-    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var recordAmplitude by remember { mutableFloatStateOf(0.15f) }
 
     fun pushUndo() {
@@ -228,7 +250,53 @@ fun NoteEditorScreen(
     }
 
     fun persistNow() {
-        vm.saveNoteEdits(note, blocks.toList(), null, saveSnapshot = true)
+        if (!vm.isNoteContentEmpty(note.title, blocks, null)) {
+            vm.saveNoteEdits(note, blocks.toList(), null, saveSnapshot = true)
+        }
+    }
+
+    fun exitEditor() {
+        vm.deleteIfBlankOnExit(note, blocks.toList(), null)
+        onBack()
+    }
+
+    // Fix #1: Intercept system Back button so it closes lightbox or returns to Notes list instead of exiting app!
+    BackHandler {
+        if (lightboxMediaFile != null) {
+            lightboxMediaFile = null
+        } else {
+            exitEditor()
+        }
+    }
+
+    // Focus requested block after composition attaches it (for Enter & Backspace merge & empty-area tap)
+    LaunchedEffect(pendingFocusRequest, blocks.size) {
+        val req = pendingFocusRequest ?: return@LaunchedEffect
+        val (targetId, _) = req
+        val fr = focusRequesters[targetId]
+        if (fr != null) {
+            delay(16)
+            runCatching {
+                fr.requestFocus()
+                keyboard?.show()
+            }
+            pendingFocusRequest = null
+        }
+    }
+
+    // Focus empty body area when tapped anywhere below or around content (#2)
+    fun focusBodyEndOrAppend() {
+        val lastTextIdx = blocks.indexOfLast { it.type.isTextual() }
+        if (lastTextIdx >= 0 && lastTextIdx == blocks.lastIndex) {
+            val b = blocks[lastTextIdx]
+            focusedBlockId = b.id
+            pendingFocusRequest = b.id to Int.MAX_VALUE
+        } else {
+            val nb = NoteBlock(type = BlockType.PARAGRAPH)
+            blocks.add(nb)
+            focusedBlockId = nb.id
+            pendingFocusRequest = nb.id to 0
+        }
     }
 
     // Handle returning from DoodleScreen
@@ -259,16 +327,16 @@ fun NoteEditorScreen(
         onConsumedDoodleResult()
     }
 
-    // Auto-save debounce
+    // Debounced auto-save (800ms keeps typing lag-free!)
     LaunchedEffect(note.title, note.skinId, note.folderId, note.pinned, note.favorite, blocks.toList()) {
-        delay(450)
+        delay(800)
         persistNow()
     }
 
     // Recording timer & waveform sampler
     LaunchedEffect(isRecording) {
         while (isRecording) {
-            delay(250)
+            delay(200)
             val amp = runCatching { (recorder?.maxAmplitude ?: 0) / 32767f }.getOrDefault(0.1f)
             recordAmplitude = amp.coerceIn(0.1f, 1f)
         }
@@ -284,14 +352,12 @@ fun NoteEditorScreen(
     DisposableEffect(Unit) {
         onDispose {
             runCatching { recorder?.stop(); recorder?.release() }
-            runCatching { speechRecognizer?.destroy() }
         }
     }
 
     fun startRecording() {
         val outFile = File(context.cacheDir, "rec_${System.currentTimeMillis()}.m4a")
         tempAudioFile = outFile
-        liveTranscript = ""
         val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             MediaRecorder(context)
         } else {
@@ -308,36 +374,6 @@ fun NoteEditorScreen(
         mr.start()
         recorder = mr
         isRecording = true
-
-        // Optional live SpeechRecognizer dictation (when supported on device)
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            runCatching {
-                val sr = SpeechRecognizer.createSpeechRecognizer(context)
-                sr.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {}
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
-                    override fun onError(error: Int) {}
-                    override fun onResults(results: Bundle?) {
-                        val txt = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!txt.isNullOrBlank()) liveTranscript = txt
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val txt = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!txt.isNullOrBlank()) liveTranscript = txt
-                    }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                }
-                sr.startListening(intent)
-                speechRecognizer = sr
-            }
-        }
     }
 
     fun stopAndSaveRecording() {
@@ -346,12 +382,9 @@ fun NoteEditorScreen(
         runCatching { recorder?.stop() }
         runCatching { recorder?.release() }
         recorder = null
-        runCatching { speechRecognizer?.stopListening(); speechRecognizer?.destroy() }
-        speechRecognizer = null
 
         val f = tempAudioFile ?: return
         if (!f.exists() || f.length() == 0L) return
-        val transcriptCopy = liveTranscript.trim().takeIf { it.isNotEmpty() }
         scope.launch {
             runCatching {
                 val m = vm.saveVoiceMemo(f, dur)
@@ -363,8 +396,7 @@ fun NoteEditorScreen(
                         mediaId = m.id,
                         mediaName = m.originalName,
                         mediaMime = m.mimeType,
-                        durationSec = dur,
-                        transcript = transcriptCopy
+                        durationSec = dur
                     )
                 )
                 persistNow()
@@ -379,7 +411,6 @@ fun NoteEditorScreen(
         else vm.postMessage("Microphone permission needed to record Voice Memos.")
     }
 
-    // Multi-media Image & Animated GIF Picker
     val mediaPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetMultipleContents()
     ) { uris: List<Uri> ->
@@ -413,13 +444,11 @@ fun NoteEditorScreen(
     val focusedIndex = blocks.indexOfFirst { it.id == focusedBlockId }.let { if (it >= 0) it else blocks.lastIndex }
     val focusedBlock = blocks.getOrNull(focusedIndex)
 
-    val wordCount = remember(note.title, blocks.toList()) {
+    val wordCount = remember(note.title, blocks.size, blocks.sumOf { it.text.length }) {
         val text = (note.title + " " + blocks.joinToString(" ") { it.text }).trim()
         if (text.isEmpty()) 0 else text.split(Regex("\\s+")).size
     }
-    val charCount = remember(note.title, blocks.toList()) {
-        note.title.length + blocks.sumOf { it.text.length }
-    }
+    val charCount = note.title.length + blocks.sumOf { it.text.length }
 
     fun shareFile(file: File, mime: String, chooserTitle: String) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -429,6 +458,32 @@ fun NoteEditorScreen(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, chooserTitle))
+    }
+
+    fun handleBackspaceAtLineStart(index: Int) {
+        val blk = blocks.getOrNull(index) ?: return
+        if (blk.type == BlockType.CHECKLIST || blk.type == BlockType.BULLET || blk.type == BlockType.NUMBERED) {
+            pushUndo()
+            blocks[index] = blk.copy(type = BlockType.PARAGRAPH, checked = false)
+            pendingFocusRequest = blk.id to 0
+            return
+        }
+        if (index <= 0) return
+
+        // Find nearest previous textual block to merge into
+        var prevIdx = index - 1
+        while (prevIdx >= 0 && !blocks[prevIdx].type.isTextual()) {
+            prevIdx--
+        }
+        if (prevIdx < 0) return
+
+        pushUndo()
+        val prev = blocks[prevIdx]
+        val joinOffset = prev.text.length
+        blocks[prevIdx] = prev.copy(text = prev.text + blk.text)
+        blocks.removeAt(index)
+        focusedBlockId = prev.id
+        pendingFocusRequest = prev.id to joinOffset
     }
 
     Scaffold(
@@ -442,7 +497,7 @@ fun NoteEditorScreen(
                     actionIconContentColor = fgColor
                 ),
                 navigationIcon = {
-                    IconButton(onClick = { persistNow(); onBack() }) {
+                    IconButton(onClick = { exitEditor() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -450,7 +505,7 @@ fun NoteEditorScreen(
                     val folderName = folders.firstOrNull { it.id == note.folderId }?.name ?: "Uncategorized"
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = accentColor.copy(alpha = 0.14f),
+                        color = accentColor.copy(alpha = 0.16f),
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .clickable { showFolderDialog = true }
@@ -632,9 +687,8 @@ fun NoteEditorScreen(
                     .fillMaxWidth()
                     .imePadding()
             ) {
-                // Live Voice Recorder Bar when recording
                 if (isRecording) {
-                    Surface(color = NoteXPalette.MidnightNavy, contentColor = Color.White, modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = NoteXPalette.MiCharcoal, contentColor = Color.White, modifier = Modifier.fillMaxWidth()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
@@ -654,7 +708,7 @@ fun NoteEditorScreen(
                             Spacer(Modifier.width(12.dp))
                             LinearProgressIndicator(
                                 progress = { recordAmplitude },
-                                color = NoteXPalette.BrightCyan,
+                                color = NoteXPalette.MiYellow,
                                 trackColor = Color.White.copy(alpha = 0.2f),
                                 modifier = Modifier
                                     .weight(1f)
@@ -673,8 +727,8 @@ fun NoteEditorScreen(
 
                 // Xiaomi Notes Bottom Toolbar
                 Surface(
-                    color = if (isDark) Color(0xFF0E1526) else Color(0xFFF3F6FC),
-                    tonalElevation = 4.dp,
+                    color = if (isDark) Color(0xFF1A1A1A) else Color(0xFFF3F1EA),
+                    tonalElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -689,10 +743,12 @@ fun NoteEditorScreen(
                             val cur = blocks.getOrNull(focusedIndex)
                             if (cur != null && cur.type == BlockType.PARAGRAPH && cur.text.isBlank()) {
                                 blocks[focusedIndex] = cur.copy(type = BlockType.CHECKLIST, checked = false)
+                                pendingFocusRequest = cur.id to 0
                             } else {
                                 val nb = NoteBlock(type = BlockType.CHECKLIST, checked = false)
                                 blocks.add((focusedIndex + 1).coerceAtMost(blocks.size), nb)
                                 focusedBlockId = nb.id
+                                pendingFocusRequest = nb.id to 0
                             }
                         }) {
                             Icon(Icons.Default.CheckBox, contentDescription = "Checklist", tint = accentColor)
@@ -741,7 +797,10 @@ fun NoteEditorScreen(
 
                         IconButton(onClick = {
                             pushUndo()
-                            blocks.add((focusedIndex + 1).coerceAtMost(blocks.size), NoteBlock(type = BlockType.QUOTE))
+                            val nb = NoteBlock(type = BlockType.QUOTE)
+                            blocks.add((focusedIndex + 1).coerceAtMost(blocks.size), nb)
+                            focusedBlockId = nb.id
+                            pendingFocusRequest = nb.id to 0
                         }) {
                             Icon(Icons.Default.FormatQuote, contentDescription = "Excerpt", tint = fgColor)
                         }
@@ -754,8 +813,14 @@ fun NoteEditorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    // Fix #2: Clicking ANY empty part of body sends cursor to body and opens keyboard!
+                    focusBodyEndOrAppend()
+                }
         ) {
-            // Optional Ruled / Dot Grid paper background pattern
             if (skin.pattern != SkinPattern.NONE) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val lineCol = borderColor.copy(alpha = 0.55f)
@@ -785,7 +850,7 @@ fun NoteEditorScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 // Title & Metadata Header
-                item {
+                item(key = "header") {
                     BasicTextField(
                         value = note.title,
                         onValueChange = { note = note.copy(title = it) },
@@ -814,10 +879,15 @@ fun NoteEditorScreen(
 
                 // Rich Blocks
                 itemsIndexed(blocks, key = { _, b -> b.id }) { index, blk ->
+                    val fr = focusRequesters.getOrPut(blk.id) { FocusRequester() }
+                    val pendingCursorForThis = if (pendingFocusRequest?.first == blk.id) pendingFocusRequest?.second else null
+
                     BlockRowItem(
                         block = blk,
                         index = index,
                         allBlocks = blocks,
+                        focusRequester = fr,
+                        requestedCursorOffset = pendingCursorForThis,
                         fgColor = fgColor,
                         accentColor = accentColor,
                         borderColor = borderColor,
@@ -826,35 +896,33 @@ fun NoteEditorScreen(
                         onFocus = { focusedBlockId = blk.id },
                         onUpdate = { updated ->
                             blocks[index] = updated
-                            if (updated.type == BlockType.CHECKLIST && settings.autoSortChecked) {
-                                // Subtle auto-sort: keep unchecked above checked among contiguous checklist items
-                                val checked = blocks.filter { it.type == BlockType.CHECKLIST && it.checked }
-                                val unchecked = blocks.filter { it.type == BlockType.CHECKLIST && !it.checked }
-                                if (checked.isNotEmpty() && unchecked.isNotEmpty()) {
-                                    // Only sort if user toggled a checkbox
-                                    if (updated.checked != blk.checked) {
-                                        val firstChkIdx = blocks.indexOfFirst { it.type == BlockType.CHECKLIST }
-                                        val lastChkIdx = blocks.indexOfLast { it.type == BlockType.CHECKLIST }
-                                        if (lastChkIdx - firstChkIdx + 1 == checked.size + unchecked.size) {
-                                            for (k in firstChkIdx..lastChkIdx) blocks.removeAt(firstChkIdx)
-                                            blocks.addAll(firstChkIdx, unchecked + checked)
-                                        }
-                                    }
+                            if (updated.type == BlockType.CHECKLIST && settings.autoSortChecked && updated.checked != blk.checked) {
+                                val firstChkIdx = blocks.indexOfFirst { it.type == BlockType.CHECKLIST }
+                                val lastChkIdx = blocks.indexOfLast { it.type == BlockType.CHECKLIST }
+                                val slice = blocks.subList(firstChkIdx, lastChkIdx + 1)
+                                val checked = slice.filter { it.checked }
+                                val unchecked = slice.filter { !it.checked }
+                                if (checked.isNotEmpty() && unchecked.isNotEmpty() && slice.all { it.type == BlockType.CHECKLIST }) {
+                                    for (k in firstChkIdx..lastChkIdx) blocks.removeAt(firstChkIdx)
+                                    blocks.addAll(firstChkIdx, unchecked + checked)
                                 }
                             }
                         },
-                        onEnterAddNext = {
+                        onEnterSplit = { textBefore, textAfter ->
                             pushUndo()
+                            blocks[index] = blk.copy(text = textBefore)
                             val nextType = when (blk.type) {
                                 BlockType.CHECKLIST -> BlockType.CHECKLIST
                                 BlockType.BULLET -> BlockType.BULLET
                                 BlockType.NUMBERED -> BlockType.NUMBERED
                                 else -> BlockType.PARAGRAPH
                             }
-                            val nb = NoteBlock(type = nextType, indent = blk.indent)
+                            val nb = NoteBlock(type = nextType, indent = blk.indent, text = textAfter)
                             blocks.add(index + 1, nb)
                             focusedBlockId = nb.id
+                            pendingFocusRequest = nb.id to 0
                         },
+                        onBackspaceAtStart = { handleBackspaceAtLineStart(index) },
                         onDeleteBlock = {
                             if (blocks.size > 1) {
                                 pushUndo()
@@ -870,19 +938,17 @@ fun NoteEditorScreen(
                     )
                 }
 
-                // Quick tap area at bottom to add paragraph
-                item {
+                // Tappable empty canvas footer so clicking anywhere below text focuses & opens keyboard
+                item(key = "footer_tap_area") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(80.dp)
-                            .clickable {
-                                val last = blocks.lastOrNull()
-                                if (last == null || last.type != BlockType.PARAGRAPH || last.text.isNotEmpty()) {
-                                    val nb = NoteBlock(type = BlockType.PARAGRAPH)
-                                    blocks.add(nb)
-                                    focusedBlockId = nb.id
-                                }
+                            .height(220.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                focusBodyEndOrAppend()
                             }
                     )
                 }
@@ -890,7 +956,7 @@ fun NoteEditorScreen(
         }
     }
 
-    // Skins Picker Sheet (Mi Notes Paper Backgrounds)
+    // Skins Picker Sheet
     if (showSkinsSheet) {
         ModalBottomSheet(onDismissRequest = { showSkinsSheet = false }) {
             Column(modifier = Modifier.padding(20.dp)) {
@@ -913,7 +979,7 @@ fun NoteEditorScreen(
                                     .background(Color(if (isDark) s.darkBg else s.lightBg))
                                     .border(
                                         if (active) 3.dp else 1.dp,
-                                        if (active) NoteXPalette.ElectricBlue else Color(s.lightBorder),
+                                        if (active) NoteXPalette.MiYellow else Color(s.lightBorder),
                                         RoundedCornerShape(14.dp)
                                     )
                             )
@@ -942,7 +1008,6 @@ fun NoteEditorScreen(
                 Text("Text Formatting", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(12.dp))
 
-                // Block type row
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val types = listOf(
                         "Body" to BlockType.PARAGRAPH,
@@ -955,14 +1020,14 @@ fun NoteEditorScreen(
                         val active = focusedBlock.type == t
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (active) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (active) NoteXPalette.MiYellow else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
                                 updateFocused { it.copy(type = t) }
                             }
                         ) {
                             Text(
                                 label,
-                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                color = if (active) NoteXPalette.MiCharcoal else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -971,22 +1036,21 @@ fun NoteEditorScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                // Inline styles + List + Alignment + Indent
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     IconButton(onClick = { updateFocused { it.copy(bold = !it.bold) } }) {
-                        Icon(Icons.Default.FormatBold, null, tint = if (focusedBlock.bold) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.Default.FormatBold, null, tint = if (focusedBlock.bold) NoteXPalette.MiYellow else MaterialTheme.colorScheme.onSurface)
                     }
                     IconButton(onClick = { updateFocused { it.copy(italic = !it.italic) } }) {
-                        Icon(Icons.Default.FormatItalic, null, tint = if (focusedBlock.italic) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.Default.FormatItalic, null, tint = if (focusedBlock.italic) NoteXPalette.MiYellow else MaterialTheme.colorScheme.onSurface)
                     }
                     IconButton(onClick = { updateFocused { it.copy(underline = !it.underline) } }) {
-                        Icon(Icons.Default.FormatUnderlined, null, tint = if (focusedBlock.underline) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.Default.FormatUnderlined, null, tint = if (focusedBlock.underline) NoteXPalette.MiYellow else MaterialTheme.colorScheme.onSurface)
                     }
                     IconButton(onClick = { updateFocused { it.copy(strike = !it.strike) } }) {
-                        Icon(Icons.Default.FormatStrikethrough, null, tint = if (focusedBlock.strike) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.Default.FormatStrikethrough, null, tint = if (focusedBlock.strike) NoteXPalette.MiYellow else MaterialTheme.colorScheme.onSurface)
                     }
                     IconButton(onClick = { updateFocused { it.copy(type = if (it.type == BlockType.BULLET) BlockType.PARAGRAPH else BlockType.BULLET) } }) {
                         Icon(Icons.AutoMirrored.Filled.FormatListBulleted, null)
@@ -1001,13 +1065,13 @@ fun NoteEditorScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     IconButton(onClick = { updateFocused { it.copy(align = TextAlignMode.LEFT) } }) {
-                        Icon(Icons.AutoMirrored.Filled.FormatAlignLeft, null, tint = if (focusedBlock.align == TextAlignMode.LEFT) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.AutoMirrored.Filled.FormatAlignLeft, null, tint = if (focusedBlock.align == TextAlignMode.LEFT) NoteXPalette.MiYellow else MaterialTheme.colorScheme.onSurface)
                     }
                     IconButton(onClick = { updateFocused { it.copy(align = TextAlignMode.CENTER) } }) {
-                        Icon(Icons.Default.FormatAlignCenter, null, tint = if (focusedBlock.align == TextAlignMode.CENTER) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.Default.FormatAlignCenter, null, tint = if (focusedBlock.align == TextAlignMode.CENTER) NoteXPalette.MiYellow else MaterialTheme.colorScheme.onSurface)
                     }
                     IconButton(onClick = { updateFocused { it.copy(align = TextAlignMode.RIGHT) } }) {
-                        Icon(Icons.AutoMirrored.Filled.FormatAlignRight, null, tint = if (focusedBlock.align == TextAlignMode.RIGHT) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.AutoMirrored.Filled.FormatAlignRight, null, tint = if (focusedBlock.align == TextAlignMode.RIGHT) NoteXPalette.MiYellow else MaterialTheme.colorScheme.onSurface)
                     }
                     IconButton(onClick = { updateFocused { it.copy(indent = (it.indent - 1).coerceAtLeast(0)) } }) {
                         Icon(Icons.AutoMirrored.Filled.FormatIndentDecrease, null)
@@ -1037,7 +1101,7 @@ fun NoteEditorScreen(
                                 .background(if (hex == null) MaterialTheme.colorScheme.surfaceVariant else c)
                                 .border(
                                     if (focusedBlock.textColorHex == hex) 2.5.dp else 1.dp,
-                                    if (focusedBlock.textColorHex == hex) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.outline,
+                                    if (focusedBlock.textColorHex == hex) NoteXPalette.MiYellow else MaterialTheme.colorScheme.outline,
                                     CircleShape
                                 )
                                 .clickable { updateFocused { it.copy(textColorHex = hex) } }
@@ -1058,7 +1122,7 @@ fun NoteEditorScreen(
                                 .background(c)
                                 .border(
                                     if (focusedBlock.highlightHex == hex) 2.5.dp else 1.dp,
-                                    if (focusedBlock.highlightHex == hex) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.outline,
+                                    if (focusedBlock.highlightHex == hex) NoteXPalette.MiYellow else MaterialTheme.colorScheme.outline,
                                     CircleShape
                                 )
                                 .clickable { updateFocused { it.copy(highlightHex = hex) } }
@@ -1096,7 +1160,7 @@ fun NoteEditorScreen(
                                 .clickable { note = note.copy(folderId = f.id); showFolderDialog = false }
                                 .padding(vertical = 10.dp)
                         ) {
-                            Icon(Icons.Default.Folder, null, tint = parseHexColorOrNull(f.colorHex) ?: NoteXPalette.ElectricBlue)
+                            Icon(Icons.Default.Folder, null, tint = parseHexColorOrNull(f.colorHex) ?: NoteXPalette.MiYellow)
                             Spacer(Modifier.width(10.dp))
                             Text(f.name)
                         }
@@ -1140,7 +1204,7 @@ fun NoteEditorScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Text("Restore", color = NoteXPalette.ElectricBlue, fontSize = 12.5.sp)
+                                Text("Restore", color = NoteXPalette.MiYellowDeep, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                             HorizontalDivider()
                         }
@@ -1230,6 +1294,8 @@ private fun BlockRowItem(
     block: NoteBlock,
     index: Int,
     allBlocks: List<NoteBlock>,
+    focusRequester: FocusRequester,
+    requestedCursorOffset: Int?,
     fgColor: Color,
     accentColor: Color,
     borderColor: Color,
@@ -1237,7 +1303,8 @@ private fun BlockRowItem(
     vm: NoteXViewModel,
     onFocus: () -> Unit,
     onUpdate: (NoteBlock) -> Unit,
-    onEnterAddNext: () -> Unit,
+    onEnterSplit: (textBefore: String, textAfter: String) -> Unit,
+    onBackspaceAtStart: () -> Unit,
     onDeleteBlock: () -> Unit,
     onOpenLightbox: (File) -> Unit,
     onEditDoodle: (NoteBlock) -> Unit,
@@ -1288,7 +1355,7 @@ private fun BlockRowItem(
                             )
                             if (media?.mimeType == "image/gif") {
                                 Surface(
-                                    color = NoteXPalette.MidnightNavy.copy(alpha = 0.85f),
+                                    color = NoteXPalette.MiCharcoal.copy(alpha = 0.88f),
                                     shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -1296,7 +1363,7 @@ private fun BlockRowItem(
                                 ) {
                                     Text(
                                         "GIF",
-                                        color = NoteXPalette.BrightCyan,
+                                        color = NoteXPalette.MiYellow,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -1381,7 +1448,6 @@ private fun BlockRowItem(
         }
 
         else -> {
-            // Text, Headings, Checklist, Bullet, Numbered, Quote, Code
             val isCheck = block.type == BlockType.CHECKLIST
             val isQuote = block.type == BlockType.QUOTE
             val isCode = block.type == BlockType.CODE
@@ -1406,6 +1472,26 @@ private fun BlockRowItem(
                 else -> TextDecoration.None
             }
 
+            // Use zero-width sentinel so IME Backspace at start of ANY line fires onValueChange reliably!
+            val useSentinel = index > 0 || block.type != BlockType.PARAGRAPH
+            var tfv by remember(block.id) {
+                val initial = if (useSentinel) SENTINEL + block.text else block.text
+                mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+            }
+
+            // Sync external text changes (like undo, snapshot restore, or backspace merge)
+            LaunchedEffect(block.text, requestedCursorOffset) {
+                val expected = if (useSentinel) SENTINEL + block.text else block.text
+                val offset = requestedCursorOffset?.let { off ->
+                    val rawOff = if (off == Int.MAX_VALUE) block.text.length else off.coerceIn(0, block.text.length)
+                    if (useSentinel) rawOff + 1 else rawOff
+                }
+                if (tfv.text != expected || offset != null) {
+                    val sel = offset ?: tfv.selection.end.coerceIn(if (useSentinel) 1 else 0, expected.length)
+                    tfv = TextFieldValue(expected, TextRange(sel))
+                }
+            }
+
             Row(
                 verticalAlignment = Alignment.Top,
                 modifier = Modifier
@@ -1414,7 +1500,7 @@ private fun BlockRowItem(
                     .then(
                         if (isQuote) Modifier
                             .border(1.dp, borderColor, RoundedCornerShape(10.dp))
-                            .background(accentColor.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
+                            .background(accentColor.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
                             .padding(10.dp)
                         else if (isCode) Modifier
                             .background(borderColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
@@ -1443,13 +1529,40 @@ private fun BlockRowItem(
                 }
 
                 BasicTextField(
-                    value = block.text,
-                    onValueChange = { next ->
-                        if (next.contains('\n') && block.type != BlockType.CODE) {
-                            onUpdate(block.copy(text = next.replace("\n", "")))
-                            onEnterAddNext()
-                        } else {
-                            onUpdate(block.copy(text = next))
+                    value = tfv,
+                    onValueChange = { incoming ->
+                        // Check if Android IME Backspace deleted the leading sentinel!
+                        if (useSentinel && !incoming.text.startsWith(SENTINEL)) {
+                            onBackspaceAtStart()
+                            return@BasicTextField
+                        }
+
+                        val cleanRaw = incoming.text.removePrefix(SENTINEL)
+                        // Handle Enter key splitting line & moving cursor immediately to new line!
+                        if (cleanRaw.contains('\n') && block.type != BlockType.CODE) {
+                            val nlIdx = cleanRaw.indexOf('\n')
+                            val before = cleanRaw.substring(0, nlIdx).replace("\n", "")
+                            val after = cleanRaw.substring(nlIdx + 1).replace("\n", "")
+                            tfv = TextFieldValue(
+                                if (useSentinel) SENTINEL + before else before,
+                                TextRange((if (useSentinel) 1 else 0) + before.length)
+                            )
+                            onEnterSplit(before, after)
+                            return@BasicTextField
+                        }
+
+                        val clampedSelStart = if (useSentinel) incoming.selection.start.coerceAtLeast(1) else incoming.selection.start
+                        val clampedSelEnd = if (useSentinel) incoming.selection.end.coerceAtLeast(1) else incoming.selection.end
+                        val finalText = if (useSentinel) SENTINEL + cleanRaw else cleanRaw
+                        tfv = incoming.copy(
+                            text = finalText,
+                            selection = TextRange(
+                                clampedSelStart.coerceAtMost(finalText.length),
+                                clampedSelEnd.coerceAtMost(finalText.length)
+                            )
+                        )
+                        if (cleanRaw != block.text) {
+                            onUpdate(block.copy(text = cleanRaw))
                         }
                     },
                     textStyle = TextStyle(
@@ -1484,7 +1597,18 @@ private fun BlockRowItem(
                     },
                     modifier = Modifier
                         .weight(1f)
+                        .focusRequester(focusRequester)
                         .onFocusChanged { if (it.isFocused) onFocus() }
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.Backspace) {
+                                val minStart = if (useSentinel) 1 else 0
+                                if (tfv.selection.start <= minStart && tfv.selection.end <= minStart) {
+                                    onBackspaceAtStart()
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
+                            false
+                        }
                 )
             }
         }
@@ -1545,7 +1669,7 @@ private fun VoiceMemoWidget(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = accentColor.copy(alpha = 0.1f),
+        color = accentColor.copy(alpha = 0.12f),
         border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1561,7 +1685,7 @@ private fun VoiceMemoWidget(
                     Icon(
                         if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = "Play/Pause",
-                        tint = Color.White
+                        tint = NoteXPalette.MiCharcoal
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -1602,7 +1726,7 @@ private fun VoiceMemoWidget(
                 textStyle = TextStyle(color = fgColor.copy(alpha = 0.8f), fontSize = 12.5.sp),
                 decorationBox = { inner ->
                     if (transcript.isEmpty()) {
-                        Text("Add voice note transcript / summary...", color = fgColor.copy(alpha = 0.4f), fontSize = 12.sp)
+                        Text("Add voice note label / transcript...", color = fgColor.copy(alpha = 0.4f), fontSize = 12.sp)
                     }
                     inner()
                 },

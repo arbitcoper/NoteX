@@ -308,15 +308,15 @@ data class NoteSkin(
 
 object NoteSkins {
     val all = listOf(
-        NoteSkin("default", "Classic", 0xFFFFFFFF, 0xFFFFFFFF, 0xFF0F172A, 0xFFE5E9F2, 0xFF101624, 0xFF172033, 0xFFF1F5F9, 0xFF28344E, 0xFF0560F7),
-        NoteSkin("warm-cream", "Mi Cream", 0xFFFFF9E8, 0xFFFFF7DE, 0xFF2C2416, 0xFFEFE2BF, 0xFF262115, 0xFF2E281A, 0xFFF7EED7, 0xFF453B24, 0xFFD97706),
-        NoteSkin("sky-ribbon", "NoteX Sky", 0xFFEAF4FF, 0xFFE4F0FF, 0xFF04143B, 0xFFC7DFFE, 0xFF0B1D42, 0xFF102652, 0xFFEAF4FF, 0xFF1E3C78, 0xFF0560F7),
+        NoteSkin("default", "Classic", 0xFFFFFFFF, 0xFFFFFFFF, 0xFF1A1A1A, 0xFFEBE8DF, 0xFF121212, 0xFF1C1C1C, 0xFFF5F5F4, 0xFF2E2C26, 0xFFFFAD08),
+        NoteSkin("warm-cream", "Mi Yellow", 0xFFFFF9E6, 0xFFFFF6D6, 0xFF2C220B, 0xFFF3DF9E, 0xFF251F10, 0xFF2E2614, 0xFFFFF3CC, 0xFF473A1A, 0xFFFFAD08),
+        NoteSkin("sky-ribbon", "Sky Blue", 0xFFEAF4FF, 0xFFE4F0FF, 0xFF04143B, 0xFFC7DFFE, 0xFF0B1D42, 0xFF102652, 0xFFEAF4FF, 0xFF1E3C78, 0xFF0560F7),
         NoteSkin("mint-leaf", "Mint", 0xFFECFBF3, 0xFFE6F8EE, 0xFF0F291E, 0xFFC4EED7, 0xFF11271F, 0xFF163228, 0xFFDDF7EA, 0xFF234D3E, 0xFF059669),
         NoteSkin("blush-rose", "Blush", 0xFFFFF0F3, 0xFFFFEBF0, 0xFF31141C, 0xFFFAD0DA, 0xFF2B161E, 0xFF351B25, 0xFFFDE6EC, 0xFF4E2A37, 0xFFE11D48),
         NoteSkin("lavender-mist", "Lavender", 0xFFF4F0FF, 0xFFEFE9FF, 0xFF1F1638, 0xFFDDD0FE, 0xFF1D1733, 0xFF251E40, 0xFFEDE8FF, 0xFF392E61, 0xFF7C3AED),
-        NoteSkin("lined-notebook", "Ruled", 0xFFFFFDF7, 0xFFFFFCF3, 0xFF1E293B, 0xFFE6DEC8, 0xFF161C2C, 0xFF1C2438, 0xFFE2E8F0, 0xFF2A3550, 0xFF0560F7, SkinPattern.LINED),
-        NoteSkin("grid-dot", "Dot Grid", 0xFFF7F9FD, 0xFFF3F6FC, 0xFF0F172A, 0xFFDCE4F2, 0xFF0E1526, 0xFF141D33, 0xFFE2E8F0, 0xFF243252, 0xFF00B4D8, SkinPattern.DOTS),
-        NoteSkin("ribbon-navy", "Ribbon", 0xFF04143B, 0xFF081D4F, 0xFFF7F9FD, 0xFF1A3A8A, 0xFF04143B, 0xFF081D4F, 0xFFF7F9FD, 0xFF1A3A8A, 0xFF00D7EF)
+        NoteSkin("lined-notebook", "Ruled", 0xFFFFFDF7, 0xFFFFFCF3, 0xFF1E293B, 0xFFE6DEC8, 0xFF181611, 0xFF201D16, 0xFFE2E8F0, 0xFF383225, 0xFFFFAD08, SkinPattern.LINED),
+        NoteSkin("grid-dot", "Dot Grid", 0xFFFAF9F5, 0xFFF6F4EE, 0xFF1A1A1A, 0xFFE2DFD5, 0xFF141310, 0xFF1C1A15, 0xFFE2E8F0, 0xFF302D24, 0xFFFFAD08, SkinPattern.DOTS),
+        NoteSkin("ribbon-navy", "Obsidian Gold", 0xFF17130B, 0xFF211C11, 0xFFFFF9E6, 0xFF473A1D, 0xFF17130B, 0xFF211C11, 0xFFFFF9E6, 0xFF473A1D, 0xFFFFAD08)
     )
 
     fun byId(id: String?): NoteSkin = all.firstOrNull { it.id == id } ?: all.first()
@@ -339,6 +339,7 @@ enum class MainTab { NOTES, TASKS }
 enum class ViewMode { GRID, LIST }
 enum class SortMode { UPDATED_DESC, CREATED_DESC, TITLE_ASC }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class VaultLockType { NONE, PIN, PATTERN }
 
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
@@ -346,8 +347,8 @@ data class AppSettings(
     val sortMode: SortMode = SortMode.UPDATED_DESC,
     val autoSortChecked: Boolean = true,
     val quickNoteHandleEnabled: Boolean = true,
-    val showSplashOnLaunch: Boolean = true,
     val compressNonGifImages: Boolean = false,
+    val vaultLockType: VaultLockType = VaultLockType.NONE,
     val vaultPinHash: String? = null,
     val vaultPinSalt: String? = null,
     val biometricEnabled: Boolean = true,
@@ -356,6 +357,8 @@ data class AppSettings(
     val githubToken: String = "",
     val githubRepo: String = "",
     val githubBranch: String = "main",
+    val autoSyncOnEdit: Boolean = true,
+    val autoSyncEvery6Hours: Boolean = true,
     val lastSyncAt: Long = 0L
 )
 

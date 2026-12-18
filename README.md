@@ -1,6 +1,6 @@
 # NoteX
 
-A cross-device, native **Kotlin + Jetpack Compose** Android notes, tasks, mind-map, doodle, and offline media vault app inspired by **Xiaomi / HyperOS Notes**, built with a **₹0 lifetime budget** and the **NoteX A · Ribbon** visual identity.
+A cross-device, native **Kotlin + Jetpack Compose** Android notes, tasks, mind-map, doodle, and offline media vault app inspired by **Xiaomi / HyperOS Notes**, built with a **₹0 lifetime budget** and the **Xiaomi-Yellow NoteX Ribbon** visual identity.
 
 ## Features
 
@@ -8,7 +8,7 @@ A cross-device, native **Kotlin + Jetpack Compose** Android notes, tasks, mind-m
   - Masonry 2-column Grid & compact List views, folder sliding bar (`All`, `Uncategorized`, custom colored folders), search across titles/body/checklists/`#tags`/OCR text, media filters (`Pinned`, `GIFs & Images`, `Voice`, `Doodles`, `Mind Maps`, `Checklists`), and long-press multi-select actions.
   - Dedicated **Tasks** tab with subtasks, priority stars, quick reminder notifications (`WorkManager`), Daily/Weekly/Monthly auto-repeating tasks, check-off animations, and collapsible Completed history.
 - **Hidden Private Vault & Recycle Bin:**
-  - Pull down past the top of the Notes list (or tap the lock icon) to unlock **Hidden Notes** via **BiometricPrompt** or a local PBKDF2-SHA256 **PIN**.
+  - Pull down past the top of the Notes list (or tap the lock icon) to unlock **Hidden Notes** via **BiometricPrompt**, a local PBKDF2-SHA256 **PIN**, or a **3×3 Pattern Lock** (verifies current lock before resetting or changing).
   - **Recycle Bin** retains deleted notes for 30 days with Restore, Delete Forever, and Empty Trash.
 - **Rich Editor, Animated GIFs, Voice Memos & Offline OCR:**
   - Headings (`H1`–`H3`), Bold, Italic, Underline, Strikethrough, Text & Highlight colors, Left/Center/Right alignment, Bullets, Numbered lists, Indents, Quote/Excerpt blocks, Code blocks, Dividers, and Checklists (with optional auto-sort of checked items).
@@ -22,10 +22,10 @@ A cross-device, native **Kotlin + Jetpack Compose** Android notes, tasks, mind-m
 - **Quick Capture & Exports:**
   - Floating Quick Note edge handle, Android Share Target (`text/plain` & `image/*` including GIFs), and resizable **Home Screen Widget** (`+ Note`, `+ Task`).
   - Export individual notes as **Long Image Cards (`.png`)**, **Markdown (`.md`)**, **Markdown + Media `.zip`**, or **Plain Text**.
-- **₹0 Media Storage, Backup & Sync:**
+- **₹0 Media Storage, Discrete Auto-Sync & Backup:**
   - Content-addressed **SHA-256 Media Vault** (`filesDir/notex_media/`) deduplicates GIFs/images/audio across notes.
-  - Full `.notex.zip` and optional **AES-256-GCM encrypted `.notex`** backup & restore (`Merge` or `Replace`).
-  - Bulk Markdown vault export/import, **SAF Sync Folder** (pairs with free **Syncthing** for unlimited P2P PC/phone sync), **GitHub Private Repo** push/pull, and native Android file-picker save to **Google Drive**.
+  - **Discrete Incremental Auto-Sync**: automatically pushes only modified `vault/notes/<id>.json` / `tasks/<id>.json` and new `media/<sha256>.<ext>` blobs on edit (debounced) or every **6 hours** via **SAF/Syncthing Folder** or **GitHub Private Repo** (batched single-commit via Git Data API).
+  - Full `.notex.zip` and optional **AES-256-GCM encrypted `.notex`** backup & restore (`Merge` or `Replace`), plus bulk Markdown export/import.
 
 ## Tech Stack
 
@@ -48,6 +48,7 @@ app/src/main/java/com/notex/app/
 │   └── SettingsStore.kt             # Preferences & PBKDF2 Hidden Vault PIN
 ├── utils/
 │   ├── BackupManager.kt             # .notex.zip / AES-256 .notex, PNG card, SAF & GitHub sync
+│   ├── DiscreteSyncEngine.kt        # Per-note incremental sync (on edit & 6h WorkManager)
 │   ├── MarkdownConverter.kt         # Bidirectional Markdown & Mind Map converter
 │   ├── OcrHelper.kt                 # On-device ML Kit text recognition
 │   └── ReminderScheduler.kt         # WorkManager task & note notifications

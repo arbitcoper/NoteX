@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -42,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -54,10 +53,9 @@ import com.notex.app.model.BlockType
 import com.notex.app.model.MainTab
 import com.notex.app.model.NoteBlock
 import com.notex.app.model.NoteKind
-import com.notex.app.ui.components.HiddenVaultPinDialog
+import com.notex.app.ui.components.HiddenVaultAuthDialog
 import com.notex.app.ui.components.NewFolderDialog
 import com.notex.app.ui.components.QuickNoteToolboxSheet
-import com.notex.app.ui.components.SplashOverlay
 import com.notex.app.ui.components.TemplatesBottomSheet
 import com.notex.app.ui.screens.BackupSyncScreen
 import com.notex.app.ui.screens.DoodleScreen
@@ -141,11 +139,10 @@ private fun NoteXRootApp(
 
     var activeTab by remember { mutableStateOf(MainTab.NOTES) }
     var route by remember { mutableStateOf<ScreenRoute>(ScreenRoute.Home) }
-    var showSplash by remember { mutableStateOf(settings.showSplashOnLaunch) }
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showTemplatesSheet by remember { mutableStateOf(false) }
-    var showPinDialog by remember { mutableStateOf(false) }
+    var showVaultAuthDialog by remember { mutableStateOf(false) }
     var showQuickToolbox by remember { mutableStateOf(false) }
     var triggerTaskComposer by remember { mutableStateOf(false) }
 
@@ -162,14 +159,17 @@ private fun NoteXRootApp(
         }
     }
 
-    // Show snackbar messages
+    // Back button from Tasks tab returns to Notes tab cleanly
+    BackHandler(enabled = route == ScreenRoute.Home && activeTab == MainTab.TASKS) {
+        activeTab = MainTab.NOTES
+    }
+
     LaunchedEffect(statusMsg) {
         val msg = statusMsg ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         vm.clearStatusMessage()
     }
 
-    // Handle external Share / Widget / Reminder intents
     LaunchedEffect(pendingIntent) {
         val intent = pendingIntent ?: return@LaunchedEffect
         onConsumedIntent()
@@ -259,7 +259,7 @@ private fun NoteXRootApp(
                                     route = ScreenRoute.Doodle(null, null, null)
                                 },
                                 onOpenTemplates = { showTemplatesSheet = true },
-                                onOpenHiddenVault = { showPinDialog = true },
+                                onOpenHiddenVault = { showVaultAuthDialog = true },
                                 onOpenTrash = { route = ScreenRoute.Trash },
                                 onOpenBackupSync = {
                                     vm.refreshStorageStats()
@@ -301,7 +301,7 @@ private fun NoteXRootApp(
                         if (settings.quickNoteHandleEnabled) {
                             Surface(
                                 shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
-                                color = NoteXPalette.MidnightNavy.copy(alpha = 0.88f),
+                                color = NoteXPalette.MiCharcoal.copy(alpha = 0.90f),
                                 shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
@@ -315,7 +315,7 @@ private fun NoteXRootApp(
                                     Icon(
                                         Icons.Default.EditNote,
                                         contentDescription = "Quick Note",
-                                        tint = NoteXPalette.BrightCyan,
+                                        tint = NoteXPalette.MiYellow,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -425,7 +425,7 @@ private fun NoteXRootApp(
                     },
                     onCreateHiddenNote = {
                         scope.launch {
-                            val created = vm.createNewNote(hidden = true, title = "Private Note")
+                            val created = vm.createNewNote(hidden = true, title = "")
                             route = ScreenRoute.Editor(created)
                         }
                     },
@@ -473,11 +473,6 @@ private fun NoteXRootApp(
                 }
             }
         }
-
-        // Animated NoteX Ribbon Splash Overlay
-        SplashOverlay(visible = showSplash) {
-            showSplash = false
-        }
     }
 
     if (showNewFolderDialog) {
@@ -505,17 +500,17 @@ private fun NoteXRootApp(
         )
     }
 
-    if (showPinDialog) {
-        HiddenVaultPinDialog(
-            hasPinSet = settings.vaultPinHash != null,
+    if (showVaultAuthDialog) {
+        HiddenVaultAuthDialog(
+            lockType = settings.vaultLockType,
             biometricEnabled = settings.biometricEnabled,
-            verifyPin = { vm.settingsStore.verifyVaultPin(it) },
-            onSetPin = { vm.settingsStore.setVaultPin(it) },
-            onUnlocked = {
-                showPinDialog = false
+            verifySecret = { vm.settingsStore.verifyVaultSecret(it) },
+            onSetSecret = { s, t -> vm.settingsStore.setVaultSecret(s, t) },
+            onSuccess = {
+                showVaultAuthDialog = false
                 route = ScreenRoute.HiddenVault
             },
-            onDismiss = { showPinDialog = false }
+            onDismiss = { showVaultAuthDialog = false }
         )
     }
 

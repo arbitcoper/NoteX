@@ -2,14 +2,17 @@ package com.notex.app.ui.components
 
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,15 +44,24 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -56,21 +69,29 @@ import androidx.fragment.app.FragmentActivity
 import com.notex.app.model.BlockType
 import com.notex.app.model.NoteBlock
 import com.notex.app.model.NoteKind
+import com.notex.app.model.VaultLockType
 import com.notex.app.model.parseHexColorOrNull
 import com.notex.app.ui.theme.NoteXPalette
+import kotlin.math.hypot
 
 @Composable
-fun HiddenVaultPinDialog(
-    hasPinSet: Boolean,
+fun HiddenVaultAuthDialog(
+    lockType: VaultLockType,
     biometricEnabled: Boolean,
-    verifyPin: (String) -> Boolean,
-    onSetPin: (String) -> Unit,
-    onUnlocked: () -> Unit,
-    onDismiss: () -> Unit
+    verifySecret: (String) -> Boolean,
+    onSetSecret: (secret: String, type: VaultLockType) -> Unit,
+    onSuccess: () -> Unit,
+    onDismiss: () -> Unit,
+    titleOverride: String? = null,
+    forceSetupMode: Boolean = false
 ) {
     val context = LocalContext.current
-    var entered by remember { mutableStateOf("") }
-    var firstSetupPin by remember { mutableStateOf<String?>(null) }
+    val hasSecret = lockType != VaultLockType.NONE && !forceSetupMode
+    var setupMethod by remember { mutableStateOf(if (lockType == VaultLockType.PATTERN) VaultLockType.PATTERN else VaultLockType.PIN) }
+    val activeMethod = if (hasSecret) lockType else setupMethod
+
+    var enteredPin by remember { mutableStateOf("") }
+    var firstSetupSecret by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     fun launchBiometric() {
@@ -84,61 +105,48 @@ fun HiddenVaultPinDialog(
             ContextCompat.getMainExecutor(activity),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onUnlocked()
+                    onSuccess()
                 }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock NoteX Hidden Vault")
-            .setSubtitle("Use fingerprint or face to view private notes")
-            .setNegativeButtonText("Use PIN")
+            .setTitle(titleOverride ?: "Unlock NoteX Hidden Vault")
+            .setSubtitle("Verify fingerprint or face to continue")
+            .setNegativeButtonText("Use ${if (activeMethod == VaultLockType.PATTERN) "Pattern" else "PIN"}")
             .build()
         prompt.authenticate(info)
     }
 
-    LaunchedEffect(hasPinSet, biometricEnabled) {
-        if (hasPinSet && biometricEnabled) {
+    LaunchedEffect(hasSecret, biometricEnabled) {
+        if (hasSecret && biometricEnabled) {
             launchBiometric()
         }
     }
 
-    fun onDigit(d: String) {
-        if (entered.length >= 6) return
-        entered += d
-        errorMsg = null
-        if (entered.length == 4 && hasPinSet) {
-            if (verifyPin(entered)) {
-                onUnlocked()
-            } else {
-                // Allow 4-6 digit PINs; check on 4 or 6, show submit button too
-            }
-        }
-    }
-
-    fun submitPin() {
-        if (entered.length < 4) {
-            errorMsg = "Enter at least 4 digits"
+    fun handleSecretSubmitted(secret: String, method: VaultLockType) {
+        if (secret.length < 4) {
+            errorMsg = if (method == VaultLockType.PATTERN) "Connect at least 4 dots" else "Enter at least 4 digits"
             return
         }
-        if (!hasPinSet) {
-            if (firstSetupPin == null) {
-                firstSetupPin = entered
-                entered = ""
+        if (!hasSecret) {
+            if (firstSetupSecret == null) {
+                firstSetupSecret = secret
+                enteredPin = ""
                 errorMsg = null
-            } else if (firstSetupPin == entered) {
-                onSetPin(entered)
-                onUnlocked()
+            } else if (firstSetupSecret == secret) {
+                onSetSecret(secret, method)
+                onSuccess()
             } else {
-                firstSetupPin = null
-                entered = ""
-                errorMsg = "PINs didn't match. Try again."
+                firstSetupSecret = null
+                enteredPin = ""
+                errorMsg = "Didn't match. Please draw/enter again."
             }
         } else {
-            if (verifyPin(entered)) {
-                onUnlocked()
+            if (verifySecret(secret)) {
+                onSuccess()
             } else {
-                entered = ""
-                errorMsg = "Incorrect PIN"
+                enteredPin = ""
+                errorMsg = if (method == VaultLockType.PATTERN) "Incorrect pattern" else "Incorrect PIN"
             }
         }
     }
@@ -149,79 +157,121 @@ fun HiddenVaultPinDialog(
             Icon(
                 Icons.Default.Lock,
                 contentDescription = null,
-                tint = NoteXPalette.ElectricBlue,
-                modifier = Modifier.size(32.dp)
+                tint = NoteXPalette.MiYellow,
+                modifier = Modifier.size(30.dp)
             )
         },
         title = {
             Text(
-                when {
-                    !hasPinSet && firstSetupPin == null -> "Set Hidden Vault PIN"
-                    !hasPinSet -> "Confirm Vault PIN"
+                titleOverride ?: when {
+                    !hasSecret && firstSetupSecret == null -> "Protect Hidden Vault"
+                    !hasSecret -> "Confirm ${if (setupMethod == VaultLockType.PATTERN) "Pattern" else "PIN"}"
                     else -> "Unlock Hidden Notes"
                 }
             )
         },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                if (!hasSecret && firstSetupSecret == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = setupMethod == VaultLockType.PIN,
+                            onClick = { setupMethod = VaultLockType.PIN; enteredPin = ""; errorMsg = null },
+                            label = { Text("PIN") }
+                        )
+                        FilterChip(
+                            selected = setupMethod == VaultLockType.PATTERN,
+                            onClick = { setupMethod = VaultLockType.PATTERN; enteredPin = ""; errorMsg = null },
+                            label = { Text("Pattern Lock") }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
                 Text(
-                    text = if (!hasPinSet) "Protect private notes behind a 4-6 digit PIN (stored locally)."
-                    else "Enter your 4-6 digit PIN",
+                    text = when {
+                        !hasSecret && activeMethod == VaultLockType.PATTERN && firstSetupSecret == null -> "Draw a pattern connecting at least 4 dots"
+                        !hasSecret && activeMethod == VaultLockType.PATTERN -> "Draw your pattern again to confirm"
+                        !hasSecret && firstSetupSecret == null -> "Set a 4–6 digit PIN for Hidden Vault"
+                        !hasSecret -> "Re-enter your PIN to confirm"
+                        activeMethod == VaultLockType.PATTERN -> "Draw your unlock pattern"
+                        else -> "Enter your 4–6 digit PIN"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (i in 0 until 6) {
-                        val filled = i < entered.length
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (filled) NoteXPalette.ElectricBlue
-                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                                )
-                        )
-                    }
-                }
+
                 if (errorMsg != null) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(errorMsg!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
-                Spacer(Modifier.height(16.dp))
 
-                val rows = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("BIO", "0", "DEL")
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rows.forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            row.forEach { key ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
+                Spacer(Modifier.height(12.dp))
+
+                if (activeMethod == VaultLockType.PATTERN) {
+                    PatternLockPad(
+                        onPatternComplete = { seq ->
+                            handleSecretSubmitted(seq, VaultLockType.PATTERN)
+                        }
+                    )
+                    if (hasSecret && biometricEnabled) {
+                        TextButton(onClick = { launchBiometric() }) {
+                            Icon(Icons.Default.Fingerprint, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Use Fingerprint / Face")
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (i in 0 until 6) {
+                            val filled = i < enteredPin.length
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (filled) NoteXPalette.MiYellow
+                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                    )
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    val rows = listOf(
+                        listOf("1", "2", "3"),
+                        listOf("4", "5", "6"),
+                        listOf("7", "8", "9"),
+                        listOf("BIO", "0", "DEL")
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rows.forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                row.forEach { key ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                when (key) {
+                                                    "DEL" -> if (enteredPin.isNotEmpty()) enteredPin = enteredPin.dropLast(1)
+                                                    "BIO" -> if (hasSecret) launchBiometric()
+                                                    else -> if (enteredPin.length < 6) {
+                                                        enteredPin += key
+                                                        errorMsg = null
+                                                    }
+                                                }
+                                            }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
                                             when (key) {
-                                                "DEL" -> if (entered.isNotEmpty()) entered = entered.dropLast(1)
-                                                "BIO" -> if (hasPinSet) launchBiometric()
-                                                else -> onDigit(key)
+                                                "DEL" -> Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", modifier = Modifier.size(19.dp))
+                                                "BIO" -> if (hasSecret && biometricEnabled) {
+                                                    Icon(Icons.Default.Fingerprint, contentDescription = "Biometric", tint = NoteXPalette.MiYellowDeep)
+                                                }
+                                                else -> Text(key, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                                             }
-                                        }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        when (key) {
-                                            "DEL" -> Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", modifier = Modifier.size(20.dp))
-                                            "BIO" -> if (hasPinSet && biometricEnabled) {
-                                                Icon(Icons.Default.Fingerprint, contentDescription = "Biometric", tint = NoteXPalette.ElectricBlue)
-                                            }
-                                            else -> Text(key, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -232,8 +282,13 @@ fun HiddenVaultPinDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { submitPin() }, enabled = entered.length >= 4) {
-                Text(if (!hasPinSet && firstSetupPin == null) "Next" else "Unlock")
+            if (activeMethod == VaultLockType.PIN) {
+                Button(
+                    onClick = { handleSecretSubmitted(enteredPin, VaultLockType.PIN) },
+                    enabled = enteredPin.length >= 4
+                ) {
+                    Text(if (!hasSecret && firstSetupSecret == null) "Next" else "Confirm")
+                }
             }
         },
         dismissButton = {
@@ -243,11 +298,108 @@ fun HiddenVaultPinDialog(
 }
 
 @Composable
+fun PatternLockPad(
+    onPatternComplete: (String) -> Unit
+) {
+    var boxSize by remember { mutableStateOf(IntSize(220, 220)) }
+    val selectedNodes = remember { mutableStateListOf<Int>() }
+    var pointerPos by remember { mutableStateOf<Offset?>(null) }
+
+    fun nodeCenter(idx: Int, size: IntSize): Offset {
+        val row = idx / 3
+        val col = idx % 3
+        val stepX = size.width / 3f
+        val stepY = size.height / 3f
+        return Offset(stepX * (col + 0.5f), stepY * (row + 0.5f))
+    }
+
+    fun hitTest(pt: Offset, size: IntSize): Int? {
+        val threshold = (minOf(size.width, size.height) / 3f) * 0.36f
+        for (i in 0..8) {
+            val c = nodeCenter(i, size)
+            if (hypot((pt.x - c.x).toDouble(), (pt.y - c.y).toDouble()) <= threshold) {
+                return i
+            }
+        }
+        return null
+    }
+
+    Box(
+        modifier = Modifier
+            .size(210.dp)
+            .onSizeChanged { boxSize = it }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        selectedNodes.clear()
+                        pointerPos = offset
+                        hitTest(offset, boxSize)?.let { selectedNodes.add(it) }
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        pointerPos = change.position
+                        hitTest(change.position, boxSize)?.let { hit ->
+                            if (hit !in selectedNodes) selectedNodes.add(hit)
+                        }
+                    },
+                    onDragEnd = {
+                        pointerPos = null
+                        val seq = selectedNodes.joinToString("")
+                        selectedNodes.clear()
+                        if (seq.isNotEmpty()) onPatternComplete(seq)
+                    },
+                    onDragCancel = {
+                        pointerPos = null
+                        selectedNodes.clear()
+                    }
+                )
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // Draw lines between connected nodes
+            if (selectedNodes.isNotEmpty()) {
+                val path = Path()
+                val first = nodeCenter(selectedNodes.first(), boxSize)
+                path.moveTo(first.x, first.y)
+                for (i in 1 until selectedNodes.size) {
+                    val p = nodeCenter(selectedNodes[i], boxSize)
+                    path.lineTo(p.x, p.y)
+                }
+                pointerPos?.let { path.lineTo(it.x, it.y) }
+                drawPath(
+                    path = path,
+                    color = NoteXPalette.MiYellow,
+                    style = Stroke(width = 8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            // Draw 3x3 dots
+            for (i in 0..8) {
+                val c = nodeCenter(i, boxSize)
+                val active = i in selectedNodes
+                if (active) {
+                    drawCircle(
+                        color = NoteXPalette.MiYellow.copy(alpha = 0.25f),
+                        radius = 26f,
+                        center = c
+                    )
+                }
+                drawCircle(
+                    color = if (active) NoteXPalette.MiYellow else Color(0xFF9CA3AF),
+                    radius = if (active) 13f else 9f,
+                    center = c
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun NewFolderDialog(
     onCreate: (name: String, colorHex: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val palette = listOf("#0560F7", "#00B4D8", "#F59E0B", "#10B981", "#EF4444", "#8B5CF6", "#EC4899")
+    val palette = listOf("#FFAD08", "#E68900", "#10B981", "#EF4444", "#0560F7", "#8B5CF6", "#EC4899")
     var name by remember { mutableStateOf("") }
     var selectedColor by remember { mutableStateOf(palette.first()) }
 
@@ -268,7 +420,7 @@ fun NewFolderDialog(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     palette.forEach { hex ->
-                        val c = parseHexColorOrNull(hex) ?: NoteXPalette.ElectricBlue
+                        val c = parseHexColorOrNull(hex) ?: NoteXPalette.MiYellow
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
@@ -436,28 +588,30 @@ fun QuickNoteToolboxSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (!asTask) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (!asTask) NoteXPalette.MiYellow else MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .clickable { asTask = false }
                     ) {
                         Text(
                             "Save as Note",
-                            color = if (!asTask) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (!asTask) NoteXPalette.MiCharcoal else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (asTask) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (asTask) NoteXPalette.MiYellow else MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .clickable { asTask = true }
                     ) {
                         Text(
                             "Save as Task",
-                            color = if (asTask) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (asTask) NoteXPalette.MiCharcoal else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )

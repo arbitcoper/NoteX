@@ -5,9 +5,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,9 +26,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,7 +45,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
@@ -83,6 +85,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -92,14 +95,13 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.notex.app.R
 import com.notex.app.data.FolderEntity
 import com.notex.app.data.MediaEntity
 import com.notex.app.data.MediaVaultManager
 import com.notex.app.data.NoteEntity
 import com.notex.app.model.AppSettings
-import com.notex.app.model.BlockType
-import com.notex.app.model.NoteBlock
 import com.notex.app.model.NoteKind
 import com.notex.app.model.NoteSkins
 import com.notex.app.model.SortMode
@@ -160,37 +162,64 @@ fun NotesHomeScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showMoveFolderDialog by remember { mutableStateOf(false) }
 
-    // Xiaomi Notes iconic pull-down to unlock Hidden Vault!
+    val gridState = rememberLazyStaggeredGridState()
+    val listState = rememberLazyListState()
+
+    fun isAtTop(): Boolean = if (settings.viewMode == ViewMode.GRID) {
+        !gridState.canScrollBackward
+    } else {
+        !listState.canScrollBackward
+    }
+
+    // Reliable Xiaomi Notes pull-down gesture to unlock Hidden Vault
     var pullDownPx by remember { mutableFloatStateOf(0f) }
-    val pullThreshold = 190f
+    val pullThreshold = 140f
     val pullProgress by animateFloatAsState(
         targetValue = (pullDownPx / pullThreshold).coerceIn(0f, 1f),
         label = "pullProgress"
     )
-    val nestedScrollConn = remember {
+
+    fun releasePull() {
+        if (pullDownPx >= pullThreshold) {
+            pullDownPx = 0f
+            onOpenHiddenVault()
+        } else {
+            pullDownPx = 0f
+        }
+    }
+
+    val nestedScrollConn = remember(settings.viewMode) {
         object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < 0f && pullDownPx > 0f && source == NestedScrollSource.UserInput) {
+                    val consumedY = maxOf(available.y, -pullDownPx)
+                    pullDownPx = (pullDownPx + consumedY).coerceAtLeast(0f)
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (available.y > 0f && source == NestedScrollSource.UserInput) {
-                    pullDownPx = (pullDownPx + available.y * 0.65f).coerceIn(0f, pullThreshold * 1.25f)
-                    return Offset(0f, available.y * 0.35f)
-                } else if (available.y < 0f && pullDownPx > 0f) {
-                    pullDownPx = (pullDownPx + available.y).coerceAtLeast(0f)
+                if (available.y > 0f && source == NestedScrollSource.UserInput && isAtTop()) {
+                    pullDownPx = (pullDownPx + available.y * 0.65f).coerceIn(0f, pullThreshold * 1.4f)
+                    return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (pullDownPx >= pullThreshold) {
-                    pullDownPx = 0f
-                    onOpenHiddenVault()
-                } else {
-                    pullDownPx = 0f
-                }
+                if (pullDownPx > 0f) releasePull()
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (pullDownPx > 0f) releasePull()
                 return Velocity.Zero
             }
         }
     }
 
+    // Zero-JSON-parse filtering on precomputed NoteEntity columns
     val visibleNotes = remember(notes, searchQuery, selectedFolderId, selectedFilter, settings.sortMode) {
         val q = searchQuery.trim().lowercase()
         notes.asSequence()
@@ -203,15 +232,14 @@ fun NotesHomeScreen(
                 }
             }
             .filter { n ->
-                val blocks = NoteBlock.listFromJsonString(n.blocksJson)
                 when (selectedFilter) {
                     MediaFilter.ALL -> true
                     MediaFilter.PINNED -> n.pinned
-                    MediaFilter.IMAGES -> blocks.any { it.type == BlockType.IMAGE }
-                    MediaFilter.AUDIO -> blocks.any { it.type == BlockType.AUDIO }
-                    MediaFilter.DOODLES -> blocks.any { it.type == BlockType.DOODLE }
+                    MediaFilter.IMAGES -> n.firstMediaId != null && !n.hasDoodle
+                    MediaFilter.AUDIO -> n.hasAudio
+                    MediaFilter.DOODLES -> n.hasDoodle
                     MediaFilter.MINDMAPS -> n.kind == NoteKind.MIND_MAP.name
-                    MediaFilter.CHECKLISTS -> blocks.any { it.type == BlockType.CHECKLIST }
+                    MediaFilter.CHECKLISTS -> n.checklistTotal > 0
                 }
             }
             .filter { n ->
@@ -237,12 +265,32 @@ fun NotesHomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(nestedScrollConn)
+            .pointerInput(settings.viewMode) {
+                // Also handle slow finger release without fling + short non-scrollable lists!
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var lastY = down.position.y
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (pullDownPx > 0f) releasePull()
+                            break
+                        }
+                        val dy = change.position.y - lastY
+                        lastY = change.position.y
+                        if (dy > 0f && isAtTop() && !change.isConsumed) {
+                            pullDownPx = (pullDownPx + dy * 0.65f).coerceIn(0f, pullThreshold * 1.4f)
+                        }
+                    }
+                }
+            }
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Pull-down Hidden Vault progress banner
-            AnimatedVisibility(visible = pullProgress > 0.08f) {
+            AnimatedVisibility(visible = pullProgress > 0.06f) {
                 Surface(
-                    color = NoteXPalette.MidnightNavy,
+                    color = NoteXPalette.MiCharcoal,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -252,7 +300,7 @@ fun NotesHomeScreen(
                     ) {
                         CircularProgressIndicator(
                             progress = { pullProgress },
-                            color = NoteXPalette.BrightCyan,
+                            color = NoteXPalette.MiYellow,
                             strokeWidth = 2.5.dp,
                             modifier = Modifier.size(18.dp)
                         )
@@ -260,7 +308,7 @@ fun NotesHomeScreen(
                         Text(
                             text = if (pullProgress >= 0.95f) "Release to unlock Hidden Vault"
                             else "Pull down to open Hidden Notes",
-                            color = Color.White,
+                            color = NoteXPalette.MiYellowBright,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -271,7 +319,7 @@ fun NotesHomeScreen(
             // Multi-select or Main Top Bar
             if (selectedIds.isNotEmpty()) {
                 Surface(
-                    color = NoteXPalette.MidnightNavy,
+                    color = NoteXPalette.MiCharcoal,
                     contentColor = Color.White,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -284,10 +332,10 @@ fun NotesHomeScreen(
                         }
                         Text("${selectedIds.size} selected", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         IconButton(onClick = { onTogglePin(selectedIds); selectedIds = emptySet() }) {
-                            Icon(Icons.Default.PushPin, contentDescription = "Pin", tint = Color.White)
+                            Icon(Icons.Default.PushPin, contentDescription = "Pin", tint = NoteXPalette.MiYellow)
                         }
                         IconButton(onClick = { showMoveFolderDialog = true }) {
-                            Icon(Icons.Default.DriveFileMove, contentDescription = "Move", tint = Color.White)
+                            Icon(Icons.Default.Folder, contentDescription = "Move", tint = Color.White)
                         }
                         IconButton(onClick = { onHideNotes(selectedIds); selectedIds = emptySet() }) {
                             Icon(Icons.Default.VisibilityOff, contentDescription = "Make Private", tint = Color.White)
@@ -310,7 +358,7 @@ fun NotesHomeScreen(
                         .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 4.dp)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.notex_ribbon),
+                        painter = painterResource(id = R.drawable.ic_notex_ribbon),
                         contentDescription = "NoteX",
                         modifier = Modifier.size(30.dp)
                     )
@@ -378,7 +426,7 @@ fun NotesHomeScreen(
                             )
                             DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Default.Settings, null) },
-                                text = { Text("Settings & Theme") },
+                                text = { Text("Settings & Security") },
                                 onClick = { showMoreMenu = false; onOpenBackupSync() }
                             )
                         }
@@ -390,7 +438,7 @@ fun NotesHomeScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search notes, checklists, #tags, OCR text...") },
+                placeholder = { Text("Search notes, checklists, #tags...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -402,9 +450,9 @@ fun NotesHomeScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    focusedBorderColor = NoteXPalette.ElectricBlue,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    focusedBorderColor = NoteXPalette.MiYellow,
                     unfocusedBorderColor = Color.Transparent
                 ),
                 modifier = Modifier
@@ -421,7 +469,7 @@ fun NotesHomeScreen(
                     FolderPill(
                         label = "All",
                         selected = selectedFolderId == "all",
-                        dotColor = NoteXPalette.ElectricBlue,
+                        dotColor = NoteXPalette.MiYellow,
                         onClick = { selectedFolderId = "all" }
                     )
                 }
@@ -437,7 +485,7 @@ fun NotesHomeScreen(
                     FolderPill(
                         label = f.name,
                         selected = selectedFolderId == f.id,
-                        dotColor = parseHexColorOrNull(f.colorHex) ?: NoteXPalette.ElectricBlue,
+                        dotColor = parseHexColorOrNull(f.colorHex) ?: NoteXPalette.MiYellow,
                         onClick = { selectedFolderId = f.id }
                     )
                 }
@@ -470,10 +518,10 @@ fun NotesHomeScreen(
                     val active = selectedFilter == f
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (active) NoteXPalette.ElectricBlue.copy(alpha = 0.14f) else Color.Transparent,
+                        color = if (active) NoteXPalette.MiYellow.copy(alpha = 0.22f) else Color.Transparent,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (active) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.outline
+                            if (active) NoteXPalette.MiYellow else MaterialTheme.colorScheme.outline
                         ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -483,7 +531,7 @@ fun NotesHomeScreen(
                             text = f.label,
                             fontSize = 11.5.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) NoteXPalette.ElectricBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (active) NoteXPalette.MiYellowDeep else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -496,10 +544,10 @@ fun NotesHomeScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                         Image(
-                            painter = painterResource(id = R.drawable.notex_ribbon),
+                            painter = painterResource(id = R.drawable.ic_notex_ribbon),
                             contentDescription = null,
                             modifier = Modifier.size(56.dp),
-                            alpha = 0.7f
+                            alpha = 0.75f
                         )
                         Spacer(Modifier.height(12.dp))
                         Text("No notes here yet", style = MaterialTheme.typography.titleMedium)
@@ -513,13 +561,14 @@ fun NotesHomeScreen(
                 }
             } else if (settings.viewMode == ViewMode.GRID) {
                 LazyVerticalStaggeredGrid(
+                    state = gridState,
                     columns = StaggeredGridCells.Fixed(2),
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 96.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalItemSpacing = 10.dp,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(visibleNotes, key = { it.id }) { note ->
+                    items(visibleNotes, key = { it.id }, contentType = { "note_card" }) { note ->
                         NoteCard(
                             note = note,
                             isGrid = true,
@@ -543,11 +592,12 @@ fun NotesHomeScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(visibleNotes, key = { it.id }) { note ->
+                    items(visibleNotes, key = { it.id }, contentType = { "note_row" }) { note ->
                         NoteCard(
                             note = note,
                             isGrid = false,
@@ -572,7 +622,7 @@ fun NotesHomeScreen(
             }
         }
 
-        // Expandable Mi Notes Floating Action Button
+        // Expandable Mi Notes Yellow Floating Action Button
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -602,8 +652,8 @@ fun NotesHomeScreen(
 
             FloatingActionButton(
                 onClick = { fabExpanded = !fabExpanded },
-                containerColor = NoteXPalette.ElectricBlue,
-                contentColor = Color.White,
+                containerColor = NoteXPalette.MiYellow,
+                contentColor = NoteXPalette.MiCharcoal,
                 shape = CircleShape
             ) {
                 Icon(
@@ -650,7 +700,7 @@ fun NotesHomeScreen(
                             Icon(
                                 Icons.Default.Folder,
                                 contentDescription = null,
-                                tint = parseHexColorOrNull(f.colorHex) ?: NoteXPalette.ElectricBlue
+                                tint = parseHexColorOrNull(f.colorHex) ?: NoteXPalette.MiYellow
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(f.name)
@@ -676,8 +726,8 @@ private fun FabMenuItem(label: String, icon: androidx.compose.ui.graphics.vector
         }
         SmallFloatingActionButton(
             onClick = onClick,
-            containerColor = NoteXPalette.MidnightNavy,
-            contentColor = NoteXPalette.BrightCyan
+            containerColor = NoteXPalette.MiCharcoal,
+            contentColor = NoteXPalette.MiYellow
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(19.dp))
         }
@@ -693,7 +743,7 @@ private fun FolderPill(
 ) {
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = if (selected) NoteXPalette.MidnightNavy else MaterialTheme.colorScheme.surfaceVariant,
+        color = if (selected) NoteXPalette.MiYellow else MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .clickable { onClick() }
@@ -706,14 +756,14 @@ private fun FolderPill(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(if (selected) NoteXPalette.BrightCyan else dotColor)
+                    .background(if (selected) NoteXPalette.MiCharcoal else dotColor)
             )
             Spacer(Modifier.width(6.dp))
             Text(
                 text = label,
                 fontSize = 12.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                color = if (selected) NoteXPalette.MiCharcoal else MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -732,31 +782,28 @@ fun NoteCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val skin = NoteSkins.byId(note.skinId)
     val bg = Color(if (isDark) skin.darkCardBg else skin.lightCardBg)
     val fg = Color(if (isDark) skin.darkText else skin.lightText)
-    val borderColor = if (isSelected) NoteXPalette.ElectricBlue else Color(if (isDark) skin.darkBorder else skin.lightBorder)
-    val blocks = remember(note.blocksJson) { NoteBlock.listFromJsonString(note.blocksJson) }
+    val borderColor = if (isSelected) NoteXPalette.MiYellow else Color(if (isDark) skin.darkBorder else skin.lightBorder)
 
-    val firstVisualBlock = remember(blocks) {
-        blocks.firstOrNull { (it.type == BlockType.IMAGE || it.type == BlockType.DOODLE) && it.mediaId != null }
-    }
-    val firstMedia = firstVisualBlock?.mediaId?.let { mediaMap[it] }
+    val firstMedia = note.firstMediaId?.let { mediaMap[it] }
     val firstMediaFile = remember(firstMedia?.id) {
         firstMedia?.let { mediaVault.getMediaFile(it) }
     }
-    val audioCount = remember(blocks) { blocks.count { it.type == BlockType.AUDIO } }
-    val doodleCount = remember(blocks) { blocks.count { it.type == BlockType.DOODLE } }
-    val checklistBlocks = remember(blocks) { blocks.filter { it.type == BlockType.CHECKLIST } }
+    val dateLabel = remember(note.updatedAt) {
+        SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(note.updatedAt))
+    }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = bg,
         border = androidx.compose.foundation.BorderStroke(if (isSelected) 2.5.dp else 1.dp, borderColor),
-        tonalElevation = 1.dp,
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column(modifier = Modifier.padding(13.dp)) {
@@ -768,14 +815,19 @@ fun NoteCard(
                         .clip(RoundedCornerShape(12.dp))
                 ) {
                     AsyncImage(
-                        model = firstMediaFile,
+                        model = remember(firstMediaFile.absolutePath) {
+                            ImageRequest.Builder(context)
+                                .data(firstMediaFile)
+                                .size(480)
+                                .build()
+                        },
                         contentDescription = firstMedia?.originalName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                     if (firstMedia?.mimeType == "image/gif") {
                         Surface(
-                            color = NoteXPalette.MidnightNavy.copy(alpha = 0.85f),
+                            color = NoteXPalette.MiCharcoal.copy(alpha = 0.88f),
                             shape = RoundedCornerShape(6.dp),
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -783,7 +835,7 @@ fun NoteCard(
                         ) {
                             Text(
                                 "GIF",
-                                color = NoteXPalette.BrightCyan,
+                                color = NoteXPalette.MiYellow,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -836,11 +888,10 @@ fun NoteCard(
                 )
             }
 
-            if (checklistBlocks.isNotEmpty()) {
-                val doneCount = checklistBlocks.count { it.checked }
+            if (note.checklistTotal > 0) {
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = { doneCount.toFloat() / checklistBlocks.size },
+                    progress = { note.checklistDone.toFloat() / note.checklistTotal.coerceAtLeast(1) },
                     color = Color(skin.accent),
                     trackColor = fg.copy(alpha = 0.12f),
                     modifier = Modifier
@@ -857,7 +908,7 @@ fun NoteCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(note.updatedAt)),
+                    text = dateLabel,
                     color = fg.copy(alpha = 0.52f),
                     fontSize = 11.sp
                 )
@@ -872,10 +923,10 @@ fun NoteCard(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                if (audioCount > 0) {
+                if (note.hasAudio) {
                     Icon(Icons.Default.Mic, contentDescription = null, tint = Color(skin.accent), modifier = Modifier.size(13.dp))
                 }
-                if (doodleCount > 0) {
+                if (note.hasDoodle) {
                     Icon(Icons.Default.Brush, contentDescription = null, tint = Color(skin.accent), modifier = Modifier.size(13.dp))
                 }
             }

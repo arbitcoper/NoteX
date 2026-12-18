@@ -1,6 +1,7 @@
 package com.notex.app.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -52,7 +53,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.sp
 import com.notex.app.model.AppSettings
 import com.notex.app.model.StorageStats
 import com.notex.app.model.ThemeMode
+import com.notex.app.model.VaultLockType
+import com.notex.app.ui.components.HiddenVaultAuthDialog
 import com.notex.app.ui.theme.NoteXPalette
 import com.notex.app.ui.viewmodel.NoteXViewModel
 import com.notex.app.utils.BackupManifestInfo
@@ -90,6 +92,8 @@ fun BackupSyncScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    BackHandler { onBack() }
+
     var backupPassphrase by remember { mutableStateOf("") }
     var pendingRestoreBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingManifest by remember { mutableStateOf<BackupManifestInfo?>(null) }
@@ -100,6 +104,9 @@ fun BackupSyncScreen(
     var ghToken by remember(settings.githubToken) { mutableStateOf(settings.githubToken) }
     var ghRepo by remember(settings.githubRepo) { mutableStateOf(settings.githubRepo) }
     var ghBranch by remember(settings.githubBranch) { mutableStateOf(settings.githubBranch) }
+
+    // Vault lock security flow (#7: ALWAYS verify current lock before resetting or changing!)
+    var vaultActionPending by remember { mutableStateOf<String?>(null) } // "verify_change", "setup_new", "verify_clear"
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
@@ -156,14 +163,14 @@ fun BackupSyncScreen(
                 )
             }
             vm.setSafSyncUri(uri.toString())
-            vm.postMessage("Sync folder connected! Tap 'Sync Now' to mirror vault + media.")
+            vm.postMessage("Sync folder connected! Discrete auto-sync is active.")
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Backup, Storage & Settings") },
+                title = { Text("Backup, Sync & Settings") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -197,19 +204,106 @@ fun BackupSyncScreen(
                     lineHeight = 18.sp
                 )
                 Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = { vm.runMediaGarbageCollection() }) {
+                    Icon(Icons.Default.CleaningServices, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Clean Unused Media")
+                }
+            }
+
+            // 2. Discrete Incremental Auto-Sync (On Edit & Every 6 Hours)
+            SectionCard(title = "Discrete Auto-Sync (Per-Note, ₹0)", icon = Icons.Default.CloudDone) {
+                Text(
+                    "Only edited notes (vault/notes/<id>.json) and new SHA-256 media files are pushed — zero full re-uploads.",
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                if (settings.lastSyncAt > 0L) {
+                    Text(
+                        "Last synced: ${SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(settings.lastSyncAt))}",
+                        fontSize = 12.sp,
+                        color = NoteXPalette.MiYellowDeep,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                SettingToggleRow("Auto-sync changed note on edit", settings.autoSyncOnEdit) { vm.setAutoSyncOnEdit(it) }
+                SettingToggleRow("Background auto-sync every 6 hours", settings.autoSyncEvery6Hours) { vm.setAutoSyncEvery6Hours(it) }
+
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    "Option A — Local / Syncthing Folder (Unlimited GIFs & Audio, ₹0): Mirrors discrete notes, Markdown & media/ to a folder synced free with Syncthing.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.runMediaGarbageCollection() }) {
-                        Icon(Icons.Default.CleaningServices, null, modifier = Modifier.size(16.dp))
+                    OutlinedButton(onClick = { pickSafFolderLauncher.launch(null) }) {
+                        Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Clean Unused Media")
+                        Text(if (settings.safSyncFolderUri == null) "Pick Sync Folder" else "Change Folder")
+                    }
+                    if (settings.safSyncFolderUri != null) {
+                        Button(onClick = { vm.syncDiscreteNow() }) {
+                            Text("Sync Changed")
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    "Option B — GitHub Private Repo (Batched single-commit per sync): Pushes only changed note JSONs & new media blobs via Git Data API.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = ghRepo,
+                    onValueChange = { ghRepo = it; vm.setCloudConfig(ghToken, it, ghBranch) },
+                    label = { Text("Repo (owner/repo)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = ghToken,
+                    onValueChange = { ghToken = it; vm.setCloudConfig(it, ghRepo, ghBranch) },
+                    label = { Text("GitHub Personal Access Token") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { vm.syncDiscreteNow() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.CloudUpload, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Push Changed")
+                    }
+                    OutlinedButton(
+                        onClick = { vm.pullDiscreteFromGithub() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.CloudDownload, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pull & Merge")
                     }
                 }
             }
 
-            // 2. Full Backup & Restore (.notex.zip / Encrypted .notex)
-            SectionCard(title = "Full Backup & Restore (With GIFs & Audio)", icon = Icons.Default.Backup) {
+            // 3. Full Backup & Restore (.notex.zip / Encrypted .notex)
+            SectionCard(title = "Full Portable Backup & Restore", icon = Icons.Default.Backup) {
                 Text(
-                    "Bundles every note, hidden vault, task, folder, GIF, photo, doodle & voice memo into one portable file. Save it to Downloads, Google Drive app, USB, or Telegram Saved Messages!",
+                    "One-file snapshot of all notes, hidden vault, tasks, GIFs, photos, doodles & voice memos. Save to Downloads, Google Drive (15 GB free), or Telegram Saved Messages.",
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -247,7 +341,7 @@ fun BackupSyncScreen(
                 }
             }
 
-            // 3. Markdown & Plain Text Portability
+            // 4. Markdown Portability
             SectionCard(title = "Markdown Portability (.md + media/)", icon = Icons.Default.Description) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
@@ -268,83 +362,8 @@ fun BackupSyncScreen(
                 }
             }
 
-            // 4. Zero-Cost Cloud & P2P Sync Options (₹0 Forever)
-            SectionCard(title = "₹0 Cloud & P2P Media Sync", icon = Icons.Default.CloudDone) {
-                Text(
-                    "Option A — Local Folder / Syncthing (Unlimited, ₹0): Pick a phone folder synced with free Syncthing to your PC/laptop. Mirrors NoteX-Latest.notex.zip + readable .md files + media/.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pickSafFolderLauncher.launch(null) }) {
-                        Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (settings.safSyncFolderUri == null) "Pick Sync Folder" else "Change Folder")
-                    }
-                    if (settings.safSyncFolderUri != null) {
-                        Button(onClick = { vm.syncToSafFolderNow() }) {
-                            Text("Sync Folder Now")
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(12.dp))
-
-                Text(
-                    "Option B — GitHub Private Repo (Free Unlimited Private Repos, ₹0): Paste a fine-grained PAT & private repo name (e.g., yourname/notex-vault).",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = ghRepo,
-                    onValueChange = { ghRepo = it; vm.setCloudConfig(ghToken, it, ghBranch) },
-                    label = { Text("Repo (owner/repo)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = ghToken,
-                    onValueChange = { ghToken = it; vm.setCloudConfig(it, ghRepo, ghBranch) },
-                    label = { Text("GitHub Personal Access Token") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { vm.pushToGithub(backupPassphrase.takeIf { it.isNotBlank() }) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.CloudUpload, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Push Backup")
-                    }
-                    OutlinedButton(
-                        onClick = { vm.pullFromGithub(false, backupPassphrase.takeIf { it.isNotBlank() }) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.CloudDownload, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Pull & Merge")
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Option C — Google Drive (15 GB Free): Tap 'Create Backup' above and pick Drive directly in Android's file picker — zero API keys or billing required!",
-                    fontSize = 12.sp,
-                    color = NoteXPalette.ElectricBlue
-                )
-            }
-
-            // 5. App Preferences & Hidden Vault Security
-            SectionCard(title = "Appearance & Behavior", icon = Icons.Default.Lock) {
+            // 5. Hidden Vault Security & Preferences
+            SectionCard(title = "Hidden Vault Lock & Theme", icon = Icons.Default.Lock) {
                 Text("Theme", style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -359,22 +378,81 @@ fun BackupSyncScreen(
                 Spacer(Modifier.height(8.dp))
                 SettingToggleRow("Auto-sort checked items to bottom", settings.autoSortChecked) { vm.setAutoSortChecked(it) }
                 SettingToggleRow("Quick Note floating edge handle", settings.quickNoteHandleEnabled) { vm.setQuickNoteHandle(it) }
-                SettingToggleRow("Show Ribbon splash on launch", settings.showSplashOnLaunch) { vm.setShowSplash(it) }
                 SettingToggleRow("Optimize huge photos (>450KB) to WebP (GIFs stay lossless!)", settings.compressNonGifImages) { vm.setCompressNonGif(it) }
                 SettingToggleRow("Use fingerprint/face for Hidden Vault", settings.biometricEnabled) { vm.setBiometricEnabled(it) }
 
-                if (settings.vaultPinHash != null) {
-                    Spacer(Modifier.height(6.dp))
-                    TextButton(onClick = {
-                        vm.settingsStore.clearVaultPin()
-                        vm.postMessage("Hidden Vault PIN cleared.")
-                    }) {
-                        Text("Reset Hidden Vault PIN", color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(10.dp))
+                val lockLabel = when (settings.vaultLockType) {
+                    VaultLockType.PIN -> "Current Lock: PIN"
+                    VaultLockType.PATTERN -> "Current Lock: Pattern"
+                    VaultLockType.NONE -> "Current Lock: Not set yet"
+                }
+                Text(lockLabel, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            vaultActionPending = if (settings.vaultLockType == VaultLockType.NONE) "setup_new" else "verify_change"
+                        }
+                    ) {
+                        Text(if (settings.vaultLockType == VaultLockType.NONE) "Set PIN / Pattern" else "Change PIN / Pattern")
+                    }
+                    if (settings.vaultLockType != VaultLockType.NONE) {
+                        TextButton(onClick = { vaultActionPending = "verify_clear" }) {
+                            Text("Remove Lock", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
 
             Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    // Verified PIN / Pattern change or reset dialogs (#7)
+    when (vaultActionPending) {
+        "verify_change" -> {
+            HiddenVaultAuthDialog(
+                lockType = settings.vaultLockType,
+                biometricEnabled = settings.biometricEnabled,
+                verifySecret = { vm.settingsStore.verifyVaultSecret(it) },
+                onSetSecret = { s, t -> vm.settingsStore.setVaultSecret(s, t) },
+                onSuccess = { vaultActionPending = "setup_new" },
+                onDismiss = { vaultActionPending = null },
+                titleOverride = "Verify Current Lock First"
+            )
+        }
+        "setup_new" -> {
+            HiddenVaultAuthDialog(
+                lockType = VaultLockType.NONE,
+                biometricEnabled = false,
+                verifySecret = { true },
+                onSetSecret = { s, t -> vm.settingsStore.setVaultSecret(s, t) },
+                onSuccess = {
+                    vaultActionPending = null
+                    vm.postMessage("Hidden Vault lock updated!")
+                },
+                onDismiss = { vaultActionPending = null },
+                titleOverride = "Set New PIN or Pattern",
+                forceSetupMode = true
+            )
+        }
+        "verify_clear" -> {
+            HiddenVaultAuthDialog(
+                lockType = settings.vaultLockType,
+                biometricEnabled = settings.biometricEnabled,
+                verifySecret = { vm.settingsStore.verifyVaultSecret(it) },
+                onSetSecret = { _, _ -> },
+                onSuccess = {
+                    vm.settingsStore.clearVaultSecret()
+                    vaultActionPending = null
+                    vm.postMessage("Hidden Vault lock removed.")
+                },
+                onDismiss = { vaultActionPending = null },
+                titleOverride = "Verify Lock to Remove"
+            )
         }
     }
 
@@ -469,7 +547,7 @@ private fun SectionCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = NoteXPalette.ElectricBlue, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = NoteXPalette.MiYellowDeep, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
             }

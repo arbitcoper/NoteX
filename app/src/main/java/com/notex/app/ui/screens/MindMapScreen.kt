@@ -1,5 +1,6 @@
 package com.notex.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,7 +72,7 @@ import com.notex.app.model.parseHexColorOrNull
 import com.notex.app.ui.theme.NoteXPalette
 import kotlin.math.roundToInt
 
-private val NODE_COLORS = listOf("#04143B", "#0560F7", "#00B4D8", "#10B981", "#F59E0B", "#8B5CF6", "#E11D48")
+private val NODE_COLORS = listOf("#17130B", "#FFAD08", "#E68900", "#10B981", "#0560F7", "#8B5CF6", "#E11D48")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,6 +95,8 @@ fun MindMapScreen(
     var panX by remember { mutableFloatStateOf(420f) }
     var panY by remember { mutableFloatStateOf(650f) }
     var zoom by remember { mutableFloatStateOf(1f) }
+
+    BackHandler { onBack() }
 
     fun updateAndSave(next: MindMapData) {
         mindMap = next
@@ -223,7 +226,7 @@ fun MindMapScreen(
                         val pId = node.parentId ?: return@forEach
                         val pPos = layoutPositions[pId] ?: return@forEach
                         val cPos = layoutPositions[node.id] ?: return@forEach
-                        val lineCol = parseHexColorOrNull(node.colorHex) ?: NoteXPalette.ElectricBlue
+                        val lineCol = parseHexColorOrNull(node.colorHex) ?: NoteXPalette.MiYellow
                         val midX = (pPos.x + cPos.x) / 2f
                         val path = Path().apply {
                             moveTo(pPos.x, pPos.y)
@@ -237,14 +240,14 @@ fun MindMapScreen(
                     val node = mindMap.nodes[id] ?: return@forEach
                     val isRoot = node.parentId == null
                     val isSelected = id == selectedNodeId
-                    val col = parseHexColorOrNull(node.colorHex) ?: NoteXPalette.ElectricBlue
+                    val col = parseHexColorOrNull(node.colorHex) ?: NoteXPalette.MiYellow
 
                     Surface(
                         shape = RoundedCornerShape(if (isRoot) 18.dp else 14.dp),
-                        color = if (isRoot) NoteXPalette.MidnightNavy else MaterialTheme.colorScheme.surface,
+                        color = if (isRoot) NoteXPalette.MiCharcoal else MaterialTheme.colorScheme.surface,
                         border = androidx.compose.foundation.BorderStroke(
                             if (isSelected) 3.dp else 1.5.dp,
-                            if (isSelected) NoteXPalette.BrightCyan else col
+                            if (isSelected) NoteXPalette.MiYellow else col
                         ),
                         shadowElevation = if (isSelected) 6.dp else 2.dp,
                         modifier = Modifier
@@ -265,7 +268,7 @@ fun MindMapScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (node.collapsed) {
-                                Text("… collapsed", fontSize = 10.sp, color = NoteXPalette.BrightCyan)
+                                Text("… collapsed", fontSize = 10.sp, color = NoteXPalette.MiYellow)
                             }
                         }
                     }
@@ -374,7 +377,7 @@ fun MindMapScreen(
                         ) {
                             Text("Branch:", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             NODE_COLORS.forEach { hex ->
-                                val c = parseHexColorOrNull(hex) ?: NoteXPalette.ElectricBlue
+                                val c = parseHexColorOrNull(hex) ?: NoteXPalette.MiYellow
                                 Box(
                                     modifier = Modifier
                                         .size(22.dp)

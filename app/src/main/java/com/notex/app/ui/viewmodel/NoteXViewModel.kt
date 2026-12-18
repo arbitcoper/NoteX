@@ -25,6 +25,7 @@ import com.notex.app.model.ThemeMode
 import com.notex.app.model.ViewMode
 import com.notex.app.model.newId
 import com.notex.app.utils.BackupManifestInfo
+import com.notex.app.utils.DiscreteSyncEngine
 import com.notex.app.utils.MarkdownConverter
 import com.notex.app.utils.OcrHelper
 import com.notex.app.utils.ReminderScheduler
@@ -46,6 +47,7 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
     private val db = app.database
     val mediaVault = app.mediaVault
     val backupManager = app.backupManager
+    val syncEngine = app.syncEngine
     val settingsStore = app.settingsStore
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
@@ -87,6 +89,14 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun triggerAutoSyncIfEnabled() {
+        val s = settings.value
+        val hasTarget = !s.safSyncFolderUri.isNullOrBlank() || (s.githubToken.isNotBlank() && s.githubRepo.isNotBlank())
+        if (s.autoSyncOnEdit && hasTarget) {
+            DiscreteSyncEngine.scheduleDebouncedEditSync(app)
+        }
+    }
+
     // ---------- Settings Helpers ----------
     fun setThemeMode(mode: ThemeMode) = settingsStore.update { it.copy(theme = mode) }
     fun toggleViewMode() = settingsStore.update {
@@ -95,13 +105,46 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
     fun setSortMode(mode: SortMode) = settingsStore.update { it.copy(sortMode = mode) }
     fun setAutoSortChecked(v: Boolean) = settingsStore.update { it.copy(autoSortChecked = v) }
     fun setQuickNoteHandle(v: Boolean) = settingsStore.update { it.copy(quickNoteHandleEnabled = v) }
-    fun setShowSplash(v: Boolean) = settingsStore.update { it.copy(showSplashOnLaunch = v) }
     fun setCompressNonGif(v: Boolean) = settingsStore.update { it.copy(compressNonGifImages = v) }
     fun setBiometricEnabled(v: Boolean) = settingsStore.update { it.copy(biometricEnabled = v) }
+    fun setAutoSyncOnEdit(v: Boolean) = settingsStore.update { it.copy(autoSyncOnEdit = v) }
+    fun setAutoSyncEvery6Hours(v: Boolean) {
+        settingsStore.update { it.copy(autoSyncEvery6Hours = v) }
+        DiscreteSyncEngine.ensurePeriodic6HourSync(app, v)
+    }
     fun setCloudConfig(token: String, repo: String, branch: String) = settingsStore.update {
         it.copy(githubToken = token, githubRepo = repo, githubBranch = branch.ifBlank { "main" })
     }
     fun setSafSyncUri(uri: String?) = settingsStore.update { it.copy(safSyncFolderUri = uri) }
+
+    private fun NoteEntity.withDerivedSummary(blocks: List<NoteBlock>, mindMap: MindMapData?): NoteEntity {
+        val firstVisual = blocks.firstOrNull { (it.type == BlockType.IMAGE || it.type == BlockType.DOODLE) && it.mediaId != null }
+        val chkBlocks = blocks.filter { it.type == BlockType.CHECKLIST }
+        return copy(
+            blocksJson = NoteBlock.listToJsonString(blocks),
+            mindMapJson = mindMap?.toJsonString() ?: mindMapJson,
+            tagsCsv = MarkdownConverter.extractTags(title, blocks, mindMap),
+            plainTextPreview = MarkdownConverter.extractPreview(blocks, mindMap),
+            mediaIdsCsv = MarkdownConverter.extractMediaIds(blocks),
+            hasAudio = blocks.any { it.type == BlockType.AUDIO },
+            hasDoodle = blocks.any { it.type == BlockType.DOODLE },
+            checklistTotal = chkBlocks.size,
+            checklistDone = chkBlocks.count { it.checked },
+            firstMediaId = firstVisual?.mediaId,
+            firstMediaMime = firstVisual?.mediaMime
+        )
+    }
+
+    fun isNoteContentEmpty(title: String, blocks: List<NoteBlock>, mindMap: MindMapData?): Boolean {
+        if (title.isNotBlank()) return false
+        if (mindMap != null && mindMap.nodes.size > 1) return false
+        return blocks.none { b ->
+            b.text.isNotBlank() ||
+                b.mediaId != null ||
+                b.type == BlockType.DIVIDER ||
+                !b.transcript.isNullOrBlank()
+        }
+    }
 
     // ---------- Note CRUD ----------
     suspend fun createNewNote(
@@ -123,22 +166,22 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         }
         val finalMm = mindMap ?: if (kind == NoteKind.MIND_MAP) MindMapData.createEmpty(title) else null
 
-        val entity = NoteEntity(
+        val base = NoteEntity(
             id = newId("note"),
             kind = kind.name,
             title = title,
-            blocksJson = NoteBlock.listToJsonString(finalBlocks),
-            mindMapJson = finalMm?.toJsonString(),
             folderId = folderId,
             skinId = settings.value.defaultSkinId,
-            tagsCsv = MarkdownConverter.extractTags(title, finalBlocks, finalMm),
             hidden = hidden,
             createdAt = now,
-            updatedAt = now,
-            plainTextPreview = MarkdownConverter.extractPreview(finalBlocks, finalMm),
-            mediaIdsCsv = MarkdownConverter.extractMediaIds(finalBlocks)
+            updatedAt = now
         )
+        val entity = base.withDerivedSummary(finalBlocks, finalMm)
         db.noteDao().upsert(entity)
+        if (!isNoteContentEmpty(entity.title, finalBlocks, finalMm)) {
+            settingsStore.markNoteDirty(entity.id)
+            triggerAutoSyncIfEnabled()
+        }
         NoteXWidgetProvider.notifyRefresh(app)
         refreshStorageStats()
         entity
@@ -156,15 +199,14 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val now = System.currentTimeMillis()
-            val updated = note.copy(
-                blocksJson = NoteBlock.listToJsonString(blocks),
-                mindMapJson = mindMap?.toJsonString(),
-                tagsCsv = MarkdownConverter.extractTags(note.title, blocks, mindMap),
-                plainTextPreview = MarkdownConverter.extractPreview(blocks, mindMap),
-                mediaIdsCsv = MarkdownConverter.extractMediaIds(blocks),
-                updatedAt = now
-            )
+            val updated = note.copy(updatedAt = now).withDerivedSummary(blocks, mindMap)
             db.noteDao().upsert(updated)
+
+            if (!isNoteContentEmpty(updated.title, blocks, mindMap)) {
+                settingsStore.markNoteDirty(updated.id)
+                triggerAutoSyncIfEnabled()
+            }
+
             if (saveSnapshot && (updated.title.isNotBlank() || updated.plainTextPreview.isNotBlank())) {
                 val snaps = db.snapshotDao().getForNote(updated.id)
                 val last = snaps.firstOrNull()
@@ -185,6 +227,19 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             NoteXWidgetProvider.notifyRefresh(app)
+        }
+    }
+
+    fun deleteIfBlankOnExit(note: NoteEntity, blocks: List<NoteBlock>, mindMap: MindMapData?) {
+        if (!isNoteContentEmpty(note.title, blocks, mindMap)) {
+            saveNoteEdits(note, blocks, mindMap, saveSnapshot = true)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.noteDao().deleteById(note.id)
+            db.snapshotDao().deleteForNote(note.id)
+            settingsStore.markNoteDeleted(note.id)
+            NoteXWidgetProvider.notifyRefresh(app)
             refreshStorageStats()
         }
     }
@@ -197,7 +252,11 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val list = db.noteDao().getAllOnce().filter { it.id in ids }
             val targetPin = list.any { !it.pinned }
-            list.forEach { db.noteDao().upsert(it.copy(pinned = targetPin)) }
+            list.forEach {
+                db.noteDao().upsert(it.copy(pinned = targetPin))
+                settingsStore.markNoteDirty(it.id)
+            }
+            triggerAutoSyncIfEnabled()
             NoteXWidgetProvider.notifyRefresh(app)
         }
     }
@@ -205,14 +264,22 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
     fun moveNotesToFolder(ids: Set<String>, folderId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val list = db.noteDao().getAllOnce().filter { it.id in ids }
-            list.forEach { db.noteDao().upsert(it.copy(folderId = folderId, updatedAt = System.currentTimeMillis())) }
+            list.forEach {
+                db.noteDao().upsert(it.copy(folderId = folderId, updatedAt = System.currentTimeMillis()))
+                settingsStore.markNoteDirty(it.id)
+            }
+            triggerAutoSyncIfEnabled()
         }
     }
 
     fun setNotesHidden(ids: Set<String>, hidden: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             val list = db.noteDao().getAllOnce().filter { it.id in ids }
-            list.forEach { db.noteDao().upsert(it.copy(hidden = hidden, updatedAt = System.currentTimeMillis())) }
+            list.forEach {
+                db.noteDao().upsert(it.copy(hidden = hidden, updatedAt = System.currentTimeMillis()))
+                settingsStore.markNoteDirty(it.id)
+            }
+            triggerAutoSyncIfEnabled()
             NoteXWidgetProvider.notifyRefresh(app)
             refreshStorageStats()
         }
@@ -222,15 +289,16 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val n = db.noteDao().getById(id) ?: return@launch
             val now = System.currentTimeMillis()
-            db.noteDao().upsert(
-                n.copy(
-                    id = newId("note"),
-                    title = if (n.title.isBlank()) "Copy" else "${n.title} (Copy)",
-                    pinned = false,
-                    createdAt = now,
-                    updatedAt = now
-                )
+            val copy = n.copy(
+                id = newId("note"),
+                title = if (n.title.isBlank()) "Copy" else "${n.title} (Copy)",
+                pinned = false,
+                createdAt = now,
+                updatedAt = now
             )
+            db.noteDao().upsert(copy)
+            settingsStore.markNoteDirty(copy.id)
+            triggerAutoSyncIfEnabled()
             refreshStorageStats()
         }
     }
@@ -240,7 +308,9 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
             val now = System.currentTimeMillis()
             db.noteDao().getAllOnce().filter { it.id in ids }.forEach {
                 db.noteDao().upsert(it.copy(deletedAt = now, pinned = false))
+                settingsStore.markNoteDirty(it.id)
             }
+            triggerAutoSyncIfEnabled()
             NoteXWidgetProvider.notifyRefresh(app)
             refreshStorageStats()
         }
@@ -250,7 +320,9 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.noteDao().getAllOnce().filter { it.id in ids }.forEach {
                 db.noteDao().upsert(it.copy(deletedAt = null, updatedAt = System.currentTimeMillis()))
+                settingsStore.markNoteDirty(it.id)
             }
+            triggerAutoSyncIfEnabled()
             NoteXWidgetProvider.notifyRefresh(app)
             refreshStorageStats()
         }
@@ -261,8 +333,10 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
             ids.forEach {
                 db.noteDao().deleteById(it)
                 db.snapshotDao().deleteForNote(it)
+                settingsStore.markNoteDeleted(it)
             }
             mediaVault.garbageCollectUnusedMedia()
+            triggerAutoSyncIfEnabled()
             NoteXWidgetProvider.notifyRefresh(app)
             refreshStorageStats()
         }
@@ -273,11 +347,14 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
             db.noteDao().getAllOnce().filter { it.deletedAt != null }.forEach {
                 db.noteDao().deleteById(it.id)
                 db.snapshotDao().deleteForNote(it.id)
+                settingsStore.markNoteDeleted(it.id)
             }
             db.taskDao().getAllOnce().filter { it.deletedAt != null }.forEach {
                 db.taskDao().deleteById(it.id)
+                settingsStore.markTaskDeleted(it.id)
             }
             mediaVault.garbageCollectUnusedMedia()
+            triggerAutoSyncIfEnabled()
             refreshStorageStats()
         }
     }
@@ -285,6 +362,7 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
     fun scheduleNoteReminder(note: NoteEntity, triggerAtMs: Long?) {
         viewModelScope.launch(Dispatchers.IO) {
             db.noteDao().upsert(note.copy(reminderAt = triggerAtMs))
+            settingsStore.markNoteDirty(note.id)
             if (triggerAtMs != null) {
                 ReminderScheduler.schedule(
                     context = app,
@@ -314,6 +392,8 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
                     sortOrder = count + 1
                 )
             )
+            settingsStore.markFoldersDirty()
+            triggerAutoSyncIfEnabled()
         }
     }
 
@@ -321,6 +401,8 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.folderDao().unassignFolder(folderId)
             db.folderDao().deleteById(folderId)
+            settingsStore.markFoldersDirty()
+            triggerAutoSyncIfEnabled()
         }
     }
 
@@ -352,6 +434,8 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
                 updatedAt = now
             )
             db.taskDao().upsert(task)
+            settingsStore.markTaskDirty(task.id)
+            triggerAutoSyncIfEnabled()
             if (reminderAt != null) {
                 ReminderScheduler.schedule(
                     context = app,
@@ -371,6 +455,8 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateTask(task: TaskEntity) {
         viewModelScope.launch(Dispatchers.IO) {
             db.taskDao().upsert(task.copy(updatedAt = System.currentTimeMillis()))
+            settingsStore.markTaskDirty(task.id)
+            triggerAutoSyncIfEnabled()
             if (task.reminderAt != null && !task.done) {
                 ReminderScheduler.schedule(
                     context = app,
@@ -399,9 +485,9 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
                     updatedAt = now
                 )
             )
+            settingsStore.markTaskDirty(task.id)
             if (nextDone) {
                 ReminderScheduler.cancel(app, task.id)
-                // Handle repeat tasks like Mi Notes!
                 val repeat = runCatching { TaskRepeat.valueOf(task.repeatType) }.getOrDefault(TaskRepeat.NONE)
                 if (repeat != TaskRepeat.NONE) {
                     val deltaMs = when (repeat) {
@@ -422,6 +508,7 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
                         updatedAt = now
                     )
                     db.taskDao().upsert(nextTask)
+                    settingsStore.markTaskDirty(nextTask.id)
                     if (nextRem != null) {
                         ReminderScheduler.schedule(
                             context = app,
@@ -435,6 +522,7 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+            triggerAutoSyncIfEnabled()
             NoteXWidgetProvider.notifyRefresh(app)
         }
     }
@@ -443,6 +531,8 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             ReminderScheduler.cancel(app, task.id)
             db.taskDao().deleteById(task.id)
+            settingsStore.markTaskDeleted(task.id)
+            triggerAutoSyncIfEnabled()
             NoteXWidgetProvider.notifyRefresh(app)
             refreshStorageStats()
         }
@@ -480,7 +570,7 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---------- Incoming Android Share Intent (Quick Excerpt / GIF / Image Clip) ----------
+    // ---------- Incoming Android Share Intent ----------
     suspend fun handleSharedIntent(intent: Intent): NoteEntity? = withContext(Dispatchers.IO) {
         val action = intent.action ?: return@withContext null
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return@withContext null
@@ -528,7 +618,7 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    // ---------- Backup, Restore & Import ----------
+    // ---------- Backup, Restore & Discrete Sync ----------
     suspend fun exportBackupToUri(uri: Uri, passphrase: String?): BackupManifestInfo = withContext(Dispatchers.IO) {
         val (bytes, manifest) = backupManager.createBackupBytes(passphrase)
         app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
@@ -566,12 +656,10 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         count
     }
 
-    fun syncToSafFolderNow() {
-        val uri = settings.value.safSyncFolderUri ?: return
+    fun syncDiscreteNow() {
         viewModelScope.launch {
             runCatching {
-                val msg = backupManager.syncToSafFolder(uri)
-                settingsStore.update { it.copy(lastSyncAt = System.currentTimeMillis()) }
+                val msg = syncEngine.syncDirtyNow()
                 postMessage(msg)
             }.onFailure {
                 postMessage("Sync failed: ${it.message}")
@@ -579,34 +667,12 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun pushToGithub(passphrase: String?) {
-        val s = settings.value
-        if (s.githubToken.isBlank() || s.githubRepo.isBlank()) {
-            postMessage("Enter your GitHub Token and owner/repo first.")
-            return
-        }
+    fun pullDiscreteFromGithub() {
         viewModelScope.launch {
             runCatching {
-                val msg = backupManager.pushBackupToGithub(s.githubToken, s.githubRepo, s.githubBranch, passphrase)
-                settingsStore.update { it.copy(lastSyncAt = System.currentTimeMillis()) }
-                postMessage(msg)
-            }.onFailure {
-                postMessage("GitHub push failed: ${it.message}")
-            }
-        }
-    }
-
-    fun pullFromGithub(replaceAll: Boolean, passphrase: String?) {
-        val s = settings.value
-        if (s.githubToken.isBlank() || s.githubRepo.isBlank()) {
-            postMessage("Enter your GitHub Token and owner/repo first.")
-            return
-        }
-        viewModelScope.launch {
-            runCatching {
-                val res = backupManager.pullBackupFromGithub(s.githubToken, s.githubRepo, s.githubBranch, replaceAll, passphrase)
+                val res = syncEngine.pullDiscreteFromGithub()
                 refreshStorageStats()
-                postMessage("Restored ${res.notesRestored} notes, ${res.tasksRestored} tasks, ${res.mediaRestored} media.")
+                postMessage("Pulled ${res.notesRestored} notes, ${res.tasksRestored} tasks, ${res.mediaRestored} media.")
             }.onFailure {
                 postMessage("GitHub pull failed: ${it.message}")
             }

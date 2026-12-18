@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,8 +77,8 @@ enum class DoodleTool { PEN, MARKER, ERASER, LASSO }
 enum class PaperBg { BLANK, LINED, GRID }
 
 private val DOODLE_COLORS = listOf(
-    "#04143B", "#0560F7", "#00B4D8", "#0F172A",
-    "#DC2626", "#D97706", "#059669", "#7C3AED", "#EC4899"
+    "#17130B", "#FFAD08", "#E68900", "#0560F7",
+    "#DC2626", "#059669", "#7C3AED", "#EC4899", "#64748B"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,6 +106,8 @@ fun DoodleScreen(
     var selectedStrokeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var lassoMoveActive by remember { mutableStateOf(false) }
     var dragTick by remember { mutableIntStateOf(0) }
+
+    BackHandler { onBack() }
 
     fun pointInPolygon(pt: DoodlePoint, poly: List<DoodlePoint>): Boolean {
         if (poly.size < 3) return false
@@ -229,7 +232,7 @@ fun DoodleScreen(
                         val png = exportDoodlePng()
                         val json = DoodleStroke.listToJsonString(strokes)
                         onSave(png, json)
-                    }) { Icon(Icons.Default.Check, contentDescription = "Save Doodle", tint = NoteXPalette.ElectricBlue) }
+                    }) { Icon(Icons.Default.Check, contentDescription = "Save Doodle", tint = NoteXPalette.MiYellowDeep) }
                 }
             )
         }
@@ -351,7 +354,7 @@ fun DoodleScreen(
                         if (highlightSelected) {
                             drawPath(
                                 path = path,
-                                color = NoteXPalette.BrightCyan.copy(alpha = 0.45f),
+                                color = NoteXPalette.MiYellow.copy(alpha = 0.45f),
                                 style = Stroke(width = s.strokeWidth + 12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                             )
                         }
@@ -373,7 +376,7 @@ fun DoodleScreen(
                         if (activeTool == DoodleTool.LASSO) {
                             drawPath(
                                 path = path,
-                                color = NoteXPalette.ElectricBlue,
+                                color = NoteXPalette.MiYellowDeep,
                                 style = Stroke(
                                     width = 3f,
                                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
@@ -398,7 +401,7 @@ fun DoodleScreen(
 
                 if (activeTool == DoodleTool.LASSO) {
                     Surface(
-                        color = NoteXPalette.MidnightNavy.copy(alpha = 0.85f),
+                        color = NoteXPalette.MiCharcoal.copy(alpha = 0.88f),
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -453,7 +456,7 @@ fun DoodleScreen(
                                     .background(c)
                                     .then(
                                         if (activeColorHex == hex && activeTool != DoodleTool.ERASER)
-                                            Modifier.border(2.5.dp, NoteXPalette.BrightCyan, CircleShape)
+                                            Modifier.border(2.5.dp, NoteXPalette.MiYellow, CircleShape)
                                         else Modifier
                                     )
                                     .clickable {
@@ -492,7 +495,7 @@ private fun ToolButton(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) NoteXPalette.ElectricBlue else Color.Transparent,
+        color = if (selected) NoteXPalette.MiYellow else Color.Transparent,
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
@@ -504,14 +507,14 @@ private fun ToolButton(
             Icon(
                 icon,
                 contentDescription = label,
-                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (selected) NoteXPalette.MiCharcoal else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(Modifier.width(5.dp))
             Text(
                 label,
                 fontSize = 12.sp,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (selected) NoteXPalette.MiCharcoal else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
