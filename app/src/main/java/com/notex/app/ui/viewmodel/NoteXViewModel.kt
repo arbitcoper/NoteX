@@ -359,6 +359,23 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Last-resort recovery when user forgot PIN/Pattern and has no Biometric/Recovery Answer */
+    fun factoryResetHiddenVault() {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.noteDao().getAllOnce().filter { it.hidden }.forEach {
+                db.noteDao().deleteById(it.id)
+                db.snapshotDao().deleteForNote(it.id)
+                settingsStore.markNoteDeleted(it.id)
+            }
+            settingsStore.clearVaultSecret()
+            mediaVault.garbageCollectUnusedMedia()
+            triggerAutoSyncIfEnabled()
+            NoteXWidgetProvider.notifyRefresh(app)
+            refreshStorageStats()
+            postMessage("Hidden Vault erased and lock reset.")
+        }
+    }
+
     fun scheduleNoteReminder(note: NoteEntity, triggerAtMs: Long?) {
         viewModelScope.launch(Dispatchers.IO) {
             db.noteDao().upsert(note.copy(reminderAt = triggerAtMs))

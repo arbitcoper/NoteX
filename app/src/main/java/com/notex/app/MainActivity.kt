@@ -504,8 +504,12 @@ private fun NoteXRootApp(
         HiddenVaultAuthDialog(
             lockType = settings.vaultLockType,
             biometricEnabled = settings.biometricEnabled,
+            recoveryQuestion = settings.vaultRecoveryQuestion,
             verifySecret = { vm.settingsStore.verifyVaultSecret(it) },
             onSetSecret = { s, t -> vm.settingsStore.setVaultSecret(s, t) },
+            onSetRecovery = { q, a -> vm.settingsStore.setVaultRecovery(q, a) },
+            onVerifyRecovery = { vm.settingsStore.verifyVaultRecoveryAnswer(it) },
+            onFactoryResetVault = { vm.factoryResetHiddenVault() },
             onSuccess = {
                 showVaultAuthDialog = false
                 route = ScreenRoute.HiddenVault

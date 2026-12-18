@@ -82,12 +82,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,6 +125,7 @@ enum class MediaFilter(val label: String) {
     CHECKLISTS("Checklists")
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NotesHomeScreen(
     notes: List<NoteEntity>,
@@ -622,7 +625,8 @@ fun NotesHomeScreen(
             }
         }
 
-        // Expandable Mi Notes Yellow Floating Action Button
+        // Tap + to create a standard Text Note immediately; Hold (long-press) + for creation menu
+        val haptics = LocalHapticFeedback.current
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -650,16 +654,34 @@ fun NotesHomeScreen(
                 }
             }
 
-            FloatingActionButton(
-                onClick = { fabExpanded = !fabExpanded },
-                containerColor = NoteXPalette.MiYellow,
+            Surface(
+                shape = CircleShape,
+                color = NoteXPalette.MiYellow,
                 contentColor = NoteXPalette.MiCharcoal,
-                shape = CircleShape
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        onClick = {
+                            if (fabExpanded) {
+                                fabExpanded = false
+                            } else {
+                                onCreateNote(NoteKind.NOTE, false, targetFolderForNew)
+                            }
+                        },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            fabExpanded = !fabExpanded
+                        }
+                    )
             ) {
-                Icon(
-                    if (fabExpanded) Icons.Default.Close else Icons.Default.Add,
-                    contentDescription = "New Note"
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (fabExpanded) Icons.Default.Close else Icons.Default.Add,
+                        contentDescription = "New Note (hold for options)"
+                    )
+                }
             }
         }
     }

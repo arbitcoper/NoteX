@@ -34,6 +34,9 @@ class SettingsStore(context: Context) {
             }.getOrDefault(defaultLockType),
             vaultPinHash = pinHash,
             vaultPinSalt = prefs.getString("vaultPinSalt", null),
+            vaultRecoveryQuestion = prefs.getString("vaultRecoveryQuestion", null),
+            vaultRecoveryHash = prefs.getString("vaultRecoveryHash", null),
+            vaultRecoverySalt = prefs.getString("vaultRecoverySalt", null),
             biometricEnabled = prefs.getBoolean("biometricEnabled", true),
             defaultSkinId = prefs.getString("defaultSkinId", "default") ?: "default",
             safSyncFolderUri = prefs.getString("safSyncFolderUri", null),
@@ -59,6 +62,9 @@ class SettingsStore(context: Context) {
             putString("vaultLockType", next.vaultLockType.name)
             putString("vaultPinHash", next.vaultPinHash)
             putString("vaultPinSalt", next.vaultPinSalt)
+            putString("vaultRecoveryQuestion", next.vaultRecoveryQuestion)
+            putString("vaultRecoveryHash", next.vaultRecoveryHash)
+            putString("vaultRecoverySalt", next.vaultRecoverySalt)
             putBoolean("biometricEnabled", next.biometricEnabled)
             putString("defaultSkinId", next.defaultSkinId)
             putString("safSyncFolderUri", next.safSyncFolderUri)
@@ -80,7 +86,16 @@ class SettingsStore(context: Context) {
     }
 
     fun clearVaultSecret() {
-        update { it.copy(vaultLockType = VaultLockType.NONE, vaultPinHash = null, vaultPinSalt = null) }
+        update {
+            it.copy(
+                vaultLockType = VaultLockType.NONE,
+                vaultPinHash = null,
+                vaultPinSalt = null,
+                vaultRecoveryQuestion = null,
+                vaultRecoveryHash = null,
+                vaultRecoverySalt = null
+            )
+        }
     }
 
     fun verifyVaultSecret(secret: String): Boolean {
@@ -88,6 +103,28 @@ class SettingsStore(context: Context) {
         val saltHex = _settings.value.vaultPinSalt ?: return false
         val salt = saltHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         return pbkdf2(secret, salt) == hash
+    }
+
+    fun setVaultRecovery(question: String, answer: String) {
+        val normalized = answer.trim().lowercase()
+        if (question.isBlank() || normalized.isEmpty()) return
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val saltHex = salt.joinToString("") { "%02x".format(it) }
+        val hash = pbkdf2(normalized, salt)
+        update {
+            it.copy(
+                vaultRecoveryQuestion = question.trim(),
+                vaultRecoveryHash = hash,
+                vaultRecoverySalt = saltHex
+            )
+        }
+    }
+
+    fun verifyVaultRecoveryAnswer(answer: String): Boolean {
+        val hash = _settings.value.vaultRecoveryHash ?: return false
+        val saltHex = _settings.value.vaultRecoverySalt ?: return false
+        val salt = saltHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        return pbkdf2(answer.trim().lowercase(), salt) == hash
     }
 
     // ---------- Discrete Incremental Sync Dirty Queue ----------

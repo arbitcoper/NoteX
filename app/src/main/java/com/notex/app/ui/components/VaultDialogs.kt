@@ -78,15 +78,23 @@ import kotlin.math.hypot
 fun HiddenVaultAuthDialog(
     lockType: VaultLockType,
     biometricEnabled: Boolean,
+    recoveryQuestion: String? = null,
     verifySecret: (String) -> Boolean,
     onSetSecret: (secret: String, type: VaultLockType) -> Unit,
+    onSetRecovery: ((question: String, answer: String) -> Unit)? = null,
+    onVerifyRecovery: ((String) -> Boolean)? = null,
+    onFactoryResetVault: (() -> Unit)? = null,
     onSuccess: () -> Unit,
     onDismiss: () -> Unit,
     titleOverride: String? = null,
     forceSetupMode: Boolean = false
 ) {
     val context = LocalContext.current
-    val hasSecret = lockType != VaultLockType.NONE && !forceSetupMode
+    var inSetupRecoveryStep by remember { mutableStateOf(false) }
+    var inForgotFlow by remember { mutableStateOf(false) }
+    var forceResetSetup by remember { mutableStateOf(forceSetupMode) }
+
+    val hasSecret = lockType != VaultLockType.NONE && !forceResetSetup
     var setupMethod by remember { mutableStateOf(if (lockType == VaultLockType.PATTERN) VaultLockType.PATTERN else VaultLockType.PIN) }
     val activeMethod = if (hasSecret) lockType else setupMethod
 
@@ -94,31 +102,37 @@ fun HiddenVaultAuthDialog(
     var firstSetupSecret by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    fun launchBiometric() {
+    var recQuestion by remember { mutableStateOf(recoveryQuestion ?: "What is your favorite childhood nickname?") }
+    var recAnswer by remember { mutableStateOf("") }
+
+    fun launchBiometric(onBioVerified: () -> Unit = onSuccess) {
         val activity = context as? FragmentActivity ?: return
         val mgr = BiometricManager.from(activity)
         val canAuth = mgr.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
-        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) return
+        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+            errorMsg = "Biometric unlock not available on this device"
+            return
+        }
 
         val prompt = BiometricPrompt(
             activity,
             ContextCompat.getMainExecutor(activity),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onSuccess()
+                    onBioVerified()
                 }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(titleOverride ?: "Unlock NoteX Hidden Vault")
-            .setSubtitle("Verify fingerprint or face to continue")
-            .setNegativeButtonText("Use ${if (activeMethod == VaultLockType.PATTERN) "Pattern" else "PIN"}")
+            .setTitle(titleOverride ?: "Verify Identity")
+            .setSubtitle("Use fingerprint or face to unlock or reset your vault")
+            .setNegativeButtonText("Cancel")
             .build()
         prompt.authenticate(info)
     }
 
-    LaunchedEffect(hasSecret, biometricEnabled) {
-        if (hasSecret && biometricEnabled) {
+    LaunchedEffect(hasSecret, biometricEnabled, inForgotFlow, inSetupRecoveryStep) {
+        if (hasSecret && biometricEnabled && !inForgotFlow && !inSetupRecoveryStep) {
             launchBiometric()
         }
     }
@@ -135,7 +149,11 @@ fun HiddenVaultAuthDialog(
                 errorMsg = null
             } else if (firstSetupSecret == secret) {
                 onSetSecret(secret, method)
-                onSuccess()
+                if (onSetRecovery != null) {
+                    inSetupRecoveryStep = true
+                } else {
+                    onSuccess()
+                }
             } else {
                 firstSetupSecret = null
                 enteredPin = ""
@@ -149,6 +167,167 @@ fun HiddenVaultAuthDialog(
                 errorMsg = if (method == VaultLockType.PATTERN) "Incorrect pattern" else "Incorrect PIN"
             }
         }
+    }
+
+    if (inForgotFlow) {
+        var answerInput by remember { mutableStateOf("") }
+        var confirmEraseText by remember { mutableStateOf("") }
+        var showEraseConfirm by remember { mutableStateOf(false) }
+        var forgotErr by remember { mutableStateOf<String?>(null) }
+
+        val canBio = remember {
+            val act = context as? FragmentActivity
+            act != null && BiometricManager.from(act).canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+        }
+
+        AlertDialog(
+            onDismissRequest = { inForgotFlow = false },
+            icon = { Icon(Icons.Default.Lock, null, tint = NoteXPalette.MiYellow) },
+            title = { Text("Forgot PIN / Pattern?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (canBio) {
+                        Button(
+                            onClick = {
+                                launchBiometric {
+                                    inForgotFlow = false
+                                    forceResetSetup = true
+                                    firstSetupSecret = null
+                                    enteredPin = ""
+                                    errorMsg = null
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Fingerprint, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Reset via Fingerprint / Face")
+                        }
+                    }
+
+                    if (!recoveryQuestion.isNullOrBlank() && onVerifyRecovery != null) {
+                        HorizontalDivider()
+                        Text("Recovery Question:", style = MaterialTheme.typography.labelMedium)
+                        Text(recoveryQuestion, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+                        OutlinedTextField(
+                            value = answerInput,
+                            onValueChange = { answerInput = it; forgotErr = null },
+                            label = { Text("Your answer") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                if (onVerifyRecovery(answerInput)) {
+                                    inForgotFlow = false
+                                    forceResetSetup = true
+                                    firstSetupSecret = null
+                                    enteredPin = ""
+                                    errorMsg = null
+                                } else {
+                                    forgotErr = "Incorrect recovery answer"
+                                }
+                            },
+                            enabled = answerInput.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Verify Answer & Reset Lock")
+                        }
+                    }
+
+                    if (forgotErr != null) {
+                        Text(forgotErr!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
+
+                    if (onFactoryResetVault != null) {
+                        HorizontalDivider()
+                        if (!showEraseConfirm) {
+                            TextButton(
+                                onClick = { showEraseConfirm = true },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text("Erase Hidden Notes & Reset Lock", color = MaterialTheme.colorScheme.error)
+                            }
+                        } else {
+                            Text(
+                                "To protect privacy, resetting without verification permanently deletes all Hidden Notes (normal notes & tasks are untouched). Type RESET to confirm:",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            OutlinedTextField(
+                                value = confirmEraseText,
+                                onValueChange = { confirmEraseText = it },
+                                placeholder = { Text("Type RESET") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    onFactoryResetVault()
+                                    inForgotFlow = false
+                                    onDismiss()
+                                },
+                                enabled = confirmEraseText.trim().equals("RESET", ignoreCase = true),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Confirm Erase & Reset")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { inForgotFlow = false }) { Text("Back") }
+            }
+        )
+        return
+    }
+
+    if (inSetupRecoveryStep) {
+        AlertDialog(
+            onDismissRequest = { inSetupRecoveryStep = false; onSuccess() },
+            title = { Text("Set Recovery Question") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "If you ever forget your PIN or Pattern (and biometrics aren't available), this lets you reset it without losing Hidden Notes.",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = recQuestion,
+                        onValueChange = { recQuestion = it },
+                        label = { Text("Security question") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = recAnswer,
+                        onValueChange = { recAnswer = it },
+                        label = { Text("Answer") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetRecovery?.invoke(recQuestion, recAnswer)
+                        inSetupRecoveryStep = false
+                        onSuccess()
+                    },
+                    enabled = recQuestion.isNotBlank() && recAnswer.isNotBlank()
+                ) { Text("Save Recovery") }
+            },
+            dismissButton = {
+                TextButton(onClick = { inSetupRecoveryStep = false; onSuccess() }) { Text("Skip") }
+            }
+        )
+        return
     }
 
     AlertDialog(
@@ -277,6 +456,13 @@ fun HiddenVaultAuthDialog(
                                 }
                             }
                         }
+                    }
+                }
+
+                if (hasSecret) {
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(onClick = { inForgotFlow = true }) {
+                        Text("Forgot PIN / Pattern?", fontSize = 12.5.sp)
                     }
                 }
             }

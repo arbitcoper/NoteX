@@ -417,8 +417,12 @@ fun BackupSyncScreen(
             HiddenVaultAuthDialog(
                 lockType = settings.vaultLockType,
                 biometricEnabled = settings.biometricEnabled,
+                recoveryQuestion = settings.vaultRecoveryQuestion,
                 verifySecret = { vm.settingsStore.verifyVaultSecret(it) },
                 onSetSecret = { s, t -> vm.settingsStore.setVaultSecret(s, t) },
+                onSetRecovery = { q, a -> vm.settingsStore.setVaultRecovery(q, a) },
+                onVerifyRecovery = { vm.settingsStore.verifyVaultRecoveryAnswer(it) },
+                onFactoryResetVault = { vm.factoryResetHiddenVault() },
                 onSuccess = { vaultActionPending = "setup_new" },
                 onDismiss = { vaultActionPending = null },
                 titleOverride = "Verify Current Lock First"
@@ -428,8 +432,10 @@ fun BackupSyncScreen(
             HiddenVaultAuthDialog(
                 lockType = VaultLockType.NONE,
                 biometricEnabled = false,
+                recoveryQuestion = settings.vaultRecoveryQuestion,
                 verifySecret = { true },
                 onSetSecret = { s, t -> vm.settingsStore.setVaultSecret(s, t) },
+                onSetRecovery = { q, a -> vm.settingsStore.setVaultRecovery(q, a) },
                 onSuccess = {
                     vaultActionPending = null
                     vm.postMessage("Hidden Vault lock updated!")
@@ -443,8 +449,11 @@ fun BackupSyncScreen(
             HiddenVaultAuthDialog(
                 lockType = settings.vaultLockType,
                 biometricEnabled = settings.biometricEnabled,
+                recoveryQuestion = settings.vaultRecoveryQuestion,
                 verifySecret = { vm.settingsStore.verifyVaultSecret(it) },
                 onSetSecret = { _, _ -> },
+                onVerifyRecovery = { vm.settingsStore.verifyVaultRecoveryAnswer(it) },
+                onFactoryResetVault = { vm.factoryResetHiddenVault() },
                 onSuccess = {
                     vm.settingsStore.clearVaultSecret()
                     vaultActionPending = null
