@@ -87,7 +87,7 @@ class ReminderWorker(
         )
 
         val notif = NotificationCompat.Builder(applicationContext, ReminderScheduler.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notex_ribbon)
+            .setSmallIcon(R.drawable.notex_ribbon)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

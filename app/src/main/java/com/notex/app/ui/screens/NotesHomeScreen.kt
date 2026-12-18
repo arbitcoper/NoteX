@@ -358,7 +358,7 @@ fun NotesHomeScreen(
                         .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 4.dp)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_notex_ribbon),
+                        painter = painterResource(id = R.drawable.notex_ribbon),
                         contentDescription = "NoteX",
                         modifier = Modifier.size(30.dp)
                     )
@@ -544,7 +544,7 @@ fun NotesHomeScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                         Image(
-                            painter = painterResource(id = R.drawable.ic_notex_ribbon),
+                            painter = painterResource(id = R.drawable.notex_ribbon),
                             contentDescription = null,
                             modifier = Modifier.size(56.dp),
                             alpha = 0.75f

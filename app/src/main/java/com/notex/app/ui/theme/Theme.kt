@@ -13,57 +13,57 @@ import androidx.compose.ui.unit.sp
 import com.notex.app.model.ThemeMode
 
 object NoteXPalette {
-    // Exact Xiaomi / HyperOS Notes Golden Yellow Palette
-    val MiYellow = Color(0xFFFFAD08)
-    val MiYellowDeep = Color(0xFFE68900)
-    val MiYellowBright = Color(0xFFFFD54F)
-    val MiCharcoal = Color(0xFF17130B)
-    val MiCharcoalSurface = Color(0xFF241E12)
+    // Official NoteX — A · Ribbon / Gold coordinated palette tokens
+    val MiYellow = Color(0xFFFFC107)
+    val MiYellowDeep = Color(0xFFEA9400)
+    val MiYellowBright = Color(0xFFFFCA28)
+    val MiCharcoal = Color(0xFF1C1C1E)
+    val MiCharcoalSurface = Color(0xFF262628)
     val NearWhite = Color(0xFFF7F7F7)
-    val SoftBorder = Color(0xFFE8E6DF)
-    val MutedSlate = Color(0xFF78716C)
-    val DarkBg = Color(0xFF0D0D0D)
-    val DarkSurface = Color(0xFF181818)
-    val DarkSurfaceVariant = Color(0xFF242424)
-    val DarkBorder = Color(0xFF2E2C26)
+    val SoftBorder = Color(0xFFDFDFE3)
+    val MutedSlate = Color(0xFF68686D)
+    val DarkBg = Color(0xFF1C1C1E)
+    val DarkSurface = Color(0xFF262628)
+    val DarkSurfaceVariant = Color(0xFF303033)
+    val DarkBorder = Color(0xFF414144)
 }
 
 private val LightColors = lightColorScheme(
     primary = NoteXPalette.MiYellow,
-    onPrimary = Color(0xFF1A1405),
-    primaryContainer = Color(0xFFFFF1C7),
-    onPrimaryContainer = Color(0xFF2B1E00),
+    onPrimary = NoteXPalette.MiCharcoal,
+    primaryContainer = Color(0xFFFFF3CD),
+    onPrimaryContainer = Color(0xFF684300),
     secondary = NoteXPalette.MiYellowDeep,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFF8E1),
-    onSecondaryContainer = Color(0xFF2B1E00),
+    secondaryContainer = Color(0xFFFFF3CD),
+    onSecondaryContainer = Color(0xFF684300),
     tertiary = NoteXPalette.MiCharcoal,
     background = NoteXPalette.NearWhite,
-    onBackground = Color(0xFF1A1A1A),
+    onBackground = NoteXPalette.MiCharcoal,
     surface = Color.White,
-    onSurface = Color(0xFF1A1A1A),
-    surfaceVariant = Color(0xFFEFEDE6),
-    onSurfaceVariant = Color(0xFF57534E),
+    onSurface = NoteXPalette.MiCharcoal,
+    surfaceVariant = Color(0xFFEEEEF0),
+    onSurfaceVariant = NoteXPalette.MutedSlate,
     outline = NoteXPalette.SoftBorder,
     error = Color(0xFFDC2626)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = NoteXPalette.MiYellow,
-    onPrimary = Color(0xFF1A1405),
-    primaryContainer = Color(0xFF3A2B05),
-    onPrimaryContainer = Color(0xFFFFE69C),
-    secondary = NoteXPalette.MiYellowBright,
-    onSecondary = Color(0xFF1A1405),
-    secondaryContainer = Color(0xFF2E240B),
-    onSecondaryContainer = Color(0xFFFFE69C),
+    primary = NoteXPalette.MiYellowBright,
+    onPrimary = NoteXPalette.MiCharcoal,
+    primaryContainer = Color(0xFF57400B),
+    onPrimaryContainer = Color(0xFFFFF3CD),
+    secondary = NoteXPalette.MiYellow,
+    onSecondary = NoteXPalette.MiCharcoal,
+    secondaryContainer = Color(0xFF57400B),
+    onSecondaryContainer = Color(0xFFFFF3CD),
     tertiary = NoteXPalette.MiYellowBright,
     background = NoteXPalette.DarkBg,
-    onBackground = Color(0xFFF5F5F4),
+    onBackground = NoteXPalette.NearWhite,
     surface = NoteXPalette.DarkSurface,
-    onSurface = Color(0xFFF5F5F4),
+    onSurface = NoteXPalette.NearWhite,
     surfaceVariant = NoteXPalette.DarkSurfaceVariant,
-    onSurfaceVariant = Color(0xFFA8A29E),
+    onSurfaceVariant = Color(0xFFC2C2C6),
     outline = NoteXPalette.DarkBorder,
     error = Color(0xFFF87171)
 )

@@ -116,7 +116,7 @@ fun TasksScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.ic_notex_ribbon),
+                    painter = painterResource(id = R.drawable.notex_ribbon),
                     contentDescription = "NoteX Tasks",
                     modifier = Modifier.size(28.dp)
                 )
