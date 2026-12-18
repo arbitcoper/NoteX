@@ -1,0 +1,150 @@
+name: NoteX Android CI/CD
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Optional release tag (e.g. v1.0.0). Leave empty to build, test, and upload NoteX.apk as an artifact."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-release:
+    name: Build, Test & Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NoteX-Unit-Test-Reports
+          path: app/build/test-results/testDebugUnitTest/
+          retention-days: 14
+
+      - name: Resolve release metadata and signing availability
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS_VAL: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${{ github.ref_name }}"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.version_tag }}" ]]; then
+            RELEASE_TAG="${{ inputs.version_tag }}"
+          else
+            RELEASE_TAG=""
+          fi
+
+          if [ -n "$RELEASE_TAG" ]; then
+            APP_VERSION_NAME="${RELEASE_TAG#v}"
+          else
+            APP_VERSION_NAME="1.0.0"
+          fi
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS_VAL" ] && [ -n "$KEY_PASS" ]; then
+            HAS_SIGNING="true"
+            printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > "${{ runner.temp }}/release.keystore.jks"
+          else
+            HAS_SIGNING="false"
+            echo "::notice::Signing secrets not configured; building debug APK instead of signed release APK."
+          fi
+
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$APP_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "HAS_SIGNING=$HAS_SIGNING" >> "$GITHUB_ENV"
+
+      - name: Build Debug APK
+        if: env.HAS_SIGNING != 'true' || env.RELEASE_TAG == ''
+        run: |
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "${{ runner.temp }}/NoteX-debug.apk"
+
+      - name: Build Signed Release APK
+        if: env.HAS_SIGNING == 'true' && env.RELEASE_TAG != ''
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_PATH"
+          fi
+          cp "$APK_PATH" "${{ runner.temp }}/NoteX.apk"
+
+      - name: Upload Debug APK artifact
+        if: env.HAS_SIGNING != 'true' || env.RELEASE_TAG == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: NoteX-Debug-APK
+          path: ${{ runner.temp }}/NoteX-debug.apk
+          retention-days: 30
+
+      - name: Upload Signed Release APK artifact
+        if: env.HAS_SIGNING == 'true' && env.RELEASE_TAG != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: NoteX-Release-APK
+          path: ${{ runner.temp }}/NoteX.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release (Signed)
+        if: env.RELEASE_TAG != '' && env.HAS_SIGNING == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: NoteX ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          files: ${{ runner.temp }}/NoteX.apk
+          draft: false
+          prerelease: false
+
+      - name: Publish GitHub Release (Debug Fallback)
+        if: env.RELEASE_TAG != '' && env.HAS_SIGNING != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: NoteX ${{ env.RELEASE_TAG }} (Debug Build)
+          generate_release_notes: true
+          files: ${{ runner.temp }}/NoteX-debug.apk
+          draft: false
+          prerelease: true
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/release.keystore.jks"

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NoteX</string>
+    <string name="widget_name">NoteX Quick Notes &amp; Tasks</string>
+    <string name="widget_description">View pinned notes and pending tasks, or jump straight into a new Note, Checklist, or Voice Memo.</string>
+</resources>
