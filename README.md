@@ -12,7 +12,7 @@ A cross-device, native **Kotlin + Jetpack Compose** Android notes, tasks, mind-m
   - **Recycle Bin** retains deleted notes for 30 days with Restore, Delete Forever, and Empty Trash.
 - **Rich Editor, Animated GIFs, Voice Memos & Offline OCR:**
   - Headings (`H1`–`H3`), Bold, Italic, Underline, Strikethrough, Text & Highlight colors, Left/Center/Right alignment, Bullets, Numbered lists, Indents, Quote/Excerpt blocks, Code blocks, Dividers, and Checklists (with optional auto-sort of checked items).
-  - **9 Paper Skins** (Classic, Mi Cream, NoteX Sky, Mint, Blush, Lavender, Ruled Paper, Dot Grid, Midnight Ribbon).
+  - **9 Paper Skins** (Classic, Mi Yellow, Sky Blue, Mint, Blush, Lavender, Ruled, Dot Grid, Obsidian Gold).
   - **Lossless Animated GIFs & Photos** (`Coil` + `ImageDecoderDecoder`/`GifDecoder`), zoomable lightbox, captions, and **on-device ML Kit OCR** ("Recognise Text").
   - **Voice Memos** (`MediaRecorder` `.m4a`) with live amplitude meter, playback seekbar, `1x / 1.5x / 2x` speed toggle, and optional `SpeechRecognizer` transcript.
   - **Note Version History** automatic snapshots & **Templates Gallery**.
@@ -45,7 +45,7 @@ app/src/main/java/com/notex/app/
 │   ├── Entities.kt & Daos.kt        # Room schema & DAOs
 │   ├── NoteXDatabase.kt             # Database singleton & first-run seed
 │   ├── MediaVaultManager.kt         # SHA-256 deduplicated media storage & GC
-│   └── SettingsStore.kt             # Preferences & PBKDF2 Hidden Vault PIN
+│   └── SettingsStore.kt             # Preferences & PBKDF2 Hidden Vault PIN / Pattern
 ├── utils/
 │   ├── BackupManager.kt             # .notex.zip / AES-256 .notex, PNG card, SAF & GitHub sync
 │   ├── DiscreteSyncEngine.kt        # Per-note incremental sync (on edit & 6h WorkManager)
@@ -54,9 +54,9 @@ app/src/main/java/com/notex/app/
 │   └── ReminderScheduler.kt         # WorkManager task & note notifications
 ├── widget/NoteXWidgetProvider.kt    # Android Home Screen widget
 └── ui/
-    ├── theme/Theme.kt               # NoteX Ribbon color scheme
+    ├── theme/Theme.kt               # Mi Yellow & Dark color scheme
     ├── viewmodel/NoteXViewModel.kt  # Reactive state & repository actions
-    ├── components/                  # SplashOverlay, PIN dialog, Templates, Quick Note sheet
+    ├── components/                  # Vault PIN/Pattern dialog, Templates, Quick Note sheet
     └── screens/                     # Home, Editor, Tasks, Doodle, MindMap, Vault, Trash, Backup
 ```
 
