@@ -1,14 +1,28 @@
 # NoteX
 
+[![Download Latest APK](https://img.shields.io/badge/Download-NoteX.apk-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/arbitcoper/NoteX/releases/latest/download/NoteX.apk)
+[![Latest Release](https://img.shields.io/github/v/release/arbitcoper/NoteX?style=for-the-badge&label=Release)](https://github.com/arbitcoper/NoteX/releases/latest)
+
 A cross-device, native **Kotlin + Jetpack Compose** Android notes, tasks, mind-map, doodle, and offline media vault app inspired by **Xiaomi / HyperOS Notes**, built with a **₹0 lifetime budget** and the **Xiaomi-Yellow NoteX Ribbon** visual identity.
+
+## Download & Installation
+
+- **Direct Download (Latest Release):** [Download NoteX.apk](https://github.com/arbitcoper/NoteX/releases/latest/download/NoteX.apk)
+- **All Releases:** [GitHub Releases](https://github.com/arbitcoper/NoteX/releases)
+
+### Install on Android (Android 8.0 / API 26+)
+
+1. Tap the **[Download NoteX.apk](https://github.com/arbitcoper/NoteX/releases/latest/download/NoteX.apk)** link on your Android device.
+2. Open the downloaded `NoteX.apk` file from your notifications or file manager.
+3. If prompted, allow your browser or file manager to **Install unknown apps**, then confirm **Install**.
 
 ## Features
 
 - **Notes & Tasks Dual-Tab Home:**
-  - Masonry 2-column Grid & compact List views, folder sliding bar (`All`, `Uncategorized`, custom colored folders), search across titles/body/checklists/`#tags`/OCR text, media filters (`Pinned`, `GIFs & Images`, `Voice`, `Doodles`, `Mind Maps`, `Checklists`), and long-press multi-select actions.
+  - Masonry 2-column Grid & compact List views, folder sliding bar (`All`, `Uncategorized`, custom colored folders), search across titles/body/checklists/`#tags`/OCR text, media filters (`Pinned`, `GIFs & Images`, `Voice`, `Doodles`, `Mind Maps`, `Checklists`), tap `+` for instant note creation or hold `+` for Mind Map/Doodle/Templates, and long-press multi-select actions.
   - Dedicated **Tasks** tab with subtasks, priority stars, quick reminder notifications (`WorkManager`), Daily/Weekly/Monthly auto-repeating tasks, check-off animations, and collapsible Completed history.
 - **Hidden Private Vault & Recycle Bin:**
-  - Pull down past the top of the Notes list (or tap the lock icon) to unlock **Hidden Notes** via **BiometricPrompt**, a local PBKDF2-SHA256 **PIN**, or a **3×3 Pattern Lock** (verifies current lock before resetting or changing).
+  - Pull down past the top of the Notes list (or tap the lock icon) to unlock **Hidden Notes** via **BiometricPrompt**, a local PBKDF2-SHA256 **PIN**, or a **3×3 Pattern Lock** (verifies current lock before resetting or changing, with optional security-question recovery for forgotten PIN/pattern).
   - **Recycle Bin** retains deleted notes for 30 days with Restore, Delete Forever, and Empty Trash.
 - **Rich Editor, Animated GIFs, Voice Memos & Offline OCR:**
   - Headings (`H1`–`H3`), Bold, Italic, Underline, Strikethrough, Text & Highlight colors, Left/Center/Right alignment, Bullets, Numbered lists, Indents, Quote/Excerpt blocks, Code blocks, Dividers, and Checklists (with optional auto-sort of checked items).
@@ -83,4 +97,5 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 
 [`.github/workflows/android-ci-release.yml`](.github/workflows/android-ci-release.yml) runs automatically on pushes/PRs to `main`, `v*` tags, and manual `workflow_dispatch`:
 - Runs `./gradlew testDebugUnitTest` and uploads test reports.
-- On `v*` tags (or manual dispatch with `version_tag`): builds a signed `NoteX.apk` and publishes a GitHub Release when `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets are configured (otherwise falls back to uploading/attaching `NoteX-debug.apk`).
+- Builds `NoteX.apk` (`assembleRelease`, signed with `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` when configured, or default keystore fallback otherwise) and uploads it as a workflow artifact.
+- On `v*` tags (or manual dispatch with `version_tag`): publishes a full GitHub Release (`prerelease: false`) with `NoteX.apk` attached.

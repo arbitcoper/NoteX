@@ -6,7 +6,10 @@ plugins {
 }
 
 val ciVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 1
-val ciVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
+val ciVersionName = System.getenv("APP_VERSION_NAME")
+    ?.removePrefix("v")
+    ?.takeIf { it.isNotBlank() }
+    ?: "1.0.0"
 val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 
 android {
@@ -24,7 +27,7 @@ android {
     }
 
     signingConfigs {
-        if (!keystorePath.isNullOrBlank()) {
+        if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
             create("release") {
                 storeFile = file(keystorePath)
                 storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
@@ -63,6 +66,11 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 }
 

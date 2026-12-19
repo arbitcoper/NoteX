@@ -23,6 +23,7 @@ Act as an intelligent repository maintenance, Git, and version management agent 
 - **Remote:** `origin`
 - **Target branch:** `main`
 - **Invocation command:** `/git-release`
+- **Release workflow:** `.github/workflows/android-ci-release.yml` (publishes non-prerelease `NoteX.apk` as `Latest` on `v*` tags)
 
 ## Unified Execution Sequence
 
@@ -115,7 +116,7 @@ Rules:
 
 - If `README.md` already accurately reflects the current codebase, **skip all edits** to `README.md`.
 - Update documentation only when necessary.
-- Preserve existing badges, valid links, section ordering, and useful formatting.
+- Preserve existing badges (including top-of-README `Download` and `Latest Release` badges), download/installation links, valid links, section ordering, and useful formatting.
 - Remove or update broken links or references to deleted files, commands, or features.
 - Verify that every documented file path, script name, and command actually exists in the repository.
 - Never invent functionality or expose secrets, API keys, credentials, or signing passwords in `README.md`.
@@ -210,7 +211,7 @@ git tag vx.y.z
 git push origin vx.y.z
 ```
 
-Push only the newly created tag, verify both the pushed commit on `origin/main` and the `vx.y.z` tag exist on `origin`, and note that this triggers `.github/workflows/android-ci-release.yml`.
+Push only the newly created tag, verify both the pushed commit on `origin/main` and the `vx.y.z` tag exist on `origin`, and note that this triggers `.github/workflows/android-ci-release.yml` to build `NoteX.apk` (`assembleRelease`) and publish a full GitHub Release (`prerelease: false`, shown as `Latest` in the repository Releases sidebar and backing the README `/releases/latest` badges).
 
 ## Step 13: Consolidated Final Summary
 
