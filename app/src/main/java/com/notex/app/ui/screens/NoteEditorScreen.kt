@@ -110,6 +110,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -230,6 +231,7 @@ fun NoteEditorScreen(
     val focusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     var focusedBlockId by remember { mutableStateOf(blocks.firstOrNull()?.id) }
     var pendingFocusRequest by remember { mutableStateOf<Triple<String, Int, Boolean>?>(null) } // blockId, cursorOffset, showKeyboard
+    var pendingRemoveBlockId by remember { mutableStateOf<String?>(null) }
 
     var showSkinsSheet by remember { mutableStateOf(false) }
     var showFormatSheet by remember { mutableStateOf(false) }
@@ -274,17 +276,30 @@ fun NoteEditorScreen(
         }
     }
 
-    // Focus requested block immediately without unnecessary delay so Android IME stays open continuously
-    LaunchedEffect(pendingFocusRequest, blocks.size) {
-        val req = pendingFocusRequest ?: return@LaunchedEffect
-        val (targetId, _, shouldShowKeyboard) = req
-        val fr = focusRequesters[targetId]
-        if (fr != null) {
-            runCatching {
-                fr.requestFocus()
-                if (shouldShowKeyboard) keyboard?.show()
+    // Focus requested block cleanly; wait for frame commit before removing merged block so IME never hides keyboard
+    LaunchedEffect(pendingFocusRequest, pendingRemoveBlockId) {
+        val req = pendingFocusRequest
+        if (req != null) {
+            val (targetId, _, shouldShowKeyboard) = req
+            val fr = focusRequesters[targetId]
+            if (fr != null) {
+                runCatching {
+                    fr.requestFocus()
+                    if (shouldShowKeyboard) keyboard?.show()
+                }
+                pendingFocusRequest = null
             }
-            pendingFocusRequest = null
+        }
+        val removeId = pendingRemoveBlockId
+        if (removeId != null) {
+            // Wait two frames so the target BasicTextField owns the active InputConnection before removing the old one
+            withFrameNanos { }
+            withFrameNanos { }
+            val removeIdx = blocks.indexOfFirst { it.id == removeId }
+            if (removeIdx >= 0 && blocks.size > 1) {
+                blocks.removeAt(removeIdx)
+            }
+            pendingRemoveBlockId = null
         }
     }
 
@@ -502,11 +517,11 @@ fun NoteEditorScreen(
         val prev = blocks[prevIdx]
         val joinOffset = prev.text.length
         blocks[prevIdx] = prev.copy(text = prev.text + blk.text)
-        // Transfer focus to previous line BEFORE removing current block so IME never loses focus or closes keyboard
+        // Transfer focus FIRST and defer removing blk until after IME InputConnection moves to prev (prevents keyboard close/reopen!)
         focusedBlockId = prev.id
         pendingFocusRequest = Triple(prev.id, joinOffset, false)
         focusRequesters[prev.id]?.let { runCatching { it.requestFocus() } }
-        blocks.removeAt(index)
+        pendingRemoveBlockId = blk.id
     }
 
     Scaffold(

@@ -75,12 +75,31 @@ class BackupManager(
     private val magic = byteArrayOf(0x4E, 0x58, 0x45, 0x31) // "NXE1"
 
     // ---------- 1. Full .notex.zip / Encrypted .notex Backup ----------
-    suspend fun createBackupBytes(passphrase: String? = null): Pair<ByteArray, BackupManifestInfo> =
+    // Privacy rule: hidden notes and hidden-only media are EXCLUDED unless explicitly requested WITH an encryption passphrase.
+    suspend fun createBackupBytes(
+        passphrase: String? = null,
+        includeHidden: Boolean = false
+    ): Pair<ByteArray, BackupManifestInfo> =
         withContext(Dispatchers.IO) {
-            val notes = db.noteDao().getAllOnce()
+            val allowHidden = includeHidden && !passphrase.isNullOrBlank()
+            val allNotes = db.noteDao().getAllOnce()
+            val notes = if (allowHidden) allNotes else allNotes.filter { !it.hidden }
             val tasks = db.taskDao().getAllOnce()
             val folders = db.folderDao().getAllOnce()
-            val media = db.mediaDao().getAllOnce()
+            val allMedia = db.mediaDao().getAllOnce()
+
+            // Include ONLY media referenced by the notes/tasks being exported (never leak hidden-only media!)
+            val allowedMediaIds = HashSet<String>()
+            notes.forEach { n ->
+                n.mediaIdsCsv.split(",").forEach { id -> if (id.isNotBlank()) allowedMediaIds.add(id) }
+                NoteBlock.listFromJsonString(n.blocksJson).forEach { b ->
+                    b.mediaId?.let { allowedMediaIds.add(it) }
+                }
+            }
+            tasks.forEach { t ->
+                t.audioMediaId?.let { allowedMediaIds.add(it) }
+            }
+            val media = allMedia.filter { it.id in allowedMediaIds }
 
             val mediaArr = JSONArray()
             val baos = ByteArrayOutputStream()
@@ -415,9 +434,17 @@ class BackupManager(
     }
 
     suspend fun exportAllMarkdownVaultBytes(): ByteArray = withContext(Dispatchers.IO) {
-        val notes = db.noteDao().getAllOnce().filter { it.deletedAt == null }
+        // Privacy rule: NEVER export hidden notes or hidden-only media into plaintext Markdown ZIPs!
+        val notes = db.noteDao().getAllOnce().filter { it.deletedAt == null && !it.hidden }
         val folders = db.folderDao().getAllOnce().associateBy { it.id }
-        val media = db.mediaDao().getAllOnce()
+        val allMedia = db.mediaDao().getAllOnce()
+        val allowedMediaIds = HashSet<String>()
+        notes.forEach { n ->
+            NoteBlock.listFromJsonString(n.blocksJson).forEach { b ->
+                b.mediaId?.let { allowedMediaIds.add(it) }
+            }
+        }
+        val media = allMedia.filter { it.id in allowedMediaIds }
         val mediaMap = media.associateBy { it.id }
 
         val baos = ByteArrayOutputStream()

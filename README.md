@@ -38,8 +38,8 @@ A cross-device, native **Kotlin + Jetpack Compose** Android notes, tasks, mind-m
   - Export individual notes as **Long Image Cards (`.png`)**, **Markdown (`.md`)**, **Markdown + Media `.zip`**, or **Plain Text**.
 - **₹0 Media Storage, Discrete Auto-Sync & Backup:**
   - Content-addressed **SHA-256 Media Vault** (`filesDir/notex_media/`) deduplicates GIFs/images/audio across notes.
-  - **Discrete Incremental Auto-Sync**: automatically pushes only modified `vault/notes/<id>.json` / `tasks/<id>.json` and new `media/<sha256>.<ext>` blobs on edit (debounced) or every **6 hours** via **SAF/Syncthing Folder** or **GitHub Private Repo** (batched single-commit via Git Data API).
-  - Full `.notex.zip` and optional **AES-256-GCM encrypted `.notex`** backup & restore (`Merge` or `Replace`), plus bulk Markdown export/import.
+  - **Discrete Incremental Auto-Sync**: automatically pushes only modified visible `vault/notes/<id>.json` / `tasks/<id>.json` and `media/<sha256>.<ext>` blobs on edit (debounced) or every **6 hours** via **SAF/Syncthing Folder** or **GitHub Private Repo** (batched single-commit via Git Data API); hidden notes and hidden-only media are never synced in plaintext.
+  - Full `.notex.zip` and optional **AES-256-GCM encrypted `.notex`** backup & restore (`Merge` or `Replace`), excluding hidden vault notes/media by default unless explicitly unlocked and encrypted, plus bulk Markdown export/import.
 
 ## Tech Stack
 

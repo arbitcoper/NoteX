@@ -95,6 +95,7 @@ fun BackupSyncScreen(
     BackHandler { onBack() }
 
     var backupPassphrase by remember { mutableStateOf("") }
+    var includeHiddenInBackup by remember { mutableStateOf(false) }
     var pendingRestoreBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingManifest by remember { mutableStateOf<BackupManifestInfo?>(null) }
     var restorePassphrasePrompt by remember { mutableStateOf(false) }
@@ -114,7 +115,11 @@ fun BackupSyncScreen(
         if (uri != null) {
             scope.launch {
                 runCatching {
-                    val m = vm.exportBackupToUri(uri, backupPassphrase.takeIf { it.isNotBlank() })
+                    val m = vm.exportBackupToUri(
+                        uri = uri,
+                        passphrase = backupPassphrase.takeIf { it.isNotBlank() },
+                        includeHidden = includeHiddenInBackup
+                    )
                     vm.postMessage("Backup saved! (${m.noteCount} notes, ${m.taskCount} tasks, ${m.mediaCount} media)")
                 }.onFailure { vm.postMessage("Backup failed: ${it.message}") }
             }
@@ -303,15 +308,25 @@ fun BackupSyncScreen(
             // 3. Full Backup & Restore (.notex.zip / Encrypted .notex)
             SectionCard(title = "Full Portable Backup & Restore", icon = Icons.Default.Backup) {
                 Text(
-                    "One-file snapshot of all notes, hidden vault, tasks, GIFs, photos, doodles & voice memos. Save to Downloads, Google Drive (15 GB free), or Telegram Saved Messages.",
+                    "Hidden notes and their media are excluded by default so nobody unzipping a backup can view them. Turn on the encrypted toggle below only if you want to include them.",
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                SettingToggleRow("Include Hidden Vault notes & media (requires lock + passphrase)", includeHiddenInBackup) { checked ->
+                    if (!checked) {
+                        includeHiddenInBackup = false
+                    } else if (settings.vaultLockType != VaultLockType.NONE) {
+                        vaultActionPending = "verify_include_hidden"
+                    } else {
+                        includeHiddenInBackup = true
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = backupPassphrase,
                     onValueChange = { backupPassphrase = it },
-                    label = { Text("Optional AES-256 encryption passphrase") },
+                    label = { Text(if (includeHiddenInBackup) "Required AES-256 encryption passphrase" else "Optional AES-256 encryption passphrase") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -320,6 +335,10 @@ fun BackupSyncScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
                         onClick = {
+                            if (includeHiddenInBackup && backupPassphrase.isBlank()) {
+                                vm.postMessage("Enter an AES-256 passphrase to include Hidden Vault notes.")
+                                return@Button
+                            }
                             val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                             val ext = if (backupPassphrase.isBlank()) "notex.zip" else "notex"
                             createBackupLauncher.launch("NoteX-Backup-$stamp.$ext")
@@ -443,6 +462,24 @@ fun BackupSyncScreen(
                 onDismiss = { vaultActionPending = null },
                 titleOverride = "Set New PIN or Pattern",
                 forceSetupMode = true
+            )
+        }
+        "verify_include_hidden" -> {
+            HiddenVaultAuthDialog(
+                lockType = settings.vaultLockType,
+                biometricEnabled = settings.biometricEnabled,
+                recoveryQuestion = settings.vaultRecoveryQuestion,
+                verifySecret = { vm.settingsStore.verifyVaultSecret(it) },
+                onSetSecret = { _, _ -> },
+                onVerifyRecovery = { vm.settingsStore.verifyVaultRecoveryAnswer(it) },
+                onFactoryResetVault = { vm.factoryResetHiddenVault() },
+                onSuccess = {
+                    includeHiddenInBackup = true
+                    vaultActionPending = null
+                    vm.postMessage("Hidden Vault unlocked for encrypted backup.")
+                },
+                onDismiss = { vaultActionPending = null },
+                titleOverride = "Verify Vault to Include Hidden Notes"
             )
         }
         "verify_clear" -> {

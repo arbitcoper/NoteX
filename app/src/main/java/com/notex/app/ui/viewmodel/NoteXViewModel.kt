@@ -637,8 +637,12 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ---------- Backup, Restore & Discrete Sync ----------
-    suspend fun exportBackupToUri(uri: Uri, passphrase: String?): BackupManifestInfo = withContext(Dispatchers.IO) {
-        val (bytes, manifest) = backupManager.createBackupBytes(passphrase)
+    suspend fun exportBackupToUri(
+        uri: Uri,
+        passphrase: String?,
+        includeHidden: Boolean = false
+    ): BackupManifestInfo = withContext(Dispatchers.IO) {
+        val (bytes, manifest) = backupManager.createBackupBytes(passphrase, includeHidden)
         app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
             ?: throw IllegalStateException("Cannot write to selected location.")
         manifest

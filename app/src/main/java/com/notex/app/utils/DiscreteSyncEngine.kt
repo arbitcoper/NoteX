@@ -50,13 +50,14 @@ class DiscreteSyncEngine(
         }
 
         val dirty = settingsStore.getDirtySnapshot()
-        val allNotes = db.noteDao().getAllOnce().associateBy { it.id }
+        // Privacy rule: hidden notes and hidden-only media are NEVER pushed in plaintext to sync folders or GitHub
+        val visibleNotes = db.noteDao().getAllOnce().filter { !it.hidden }.associateBy { it.id }
         val allTasks = db.taskDao().getAllOnce().associateBy { it.id }
         val allMedia = db.mediaDao().getAllOnce().associateBy { it.id }
 
-        // If first sync (never synced before), queue all existing notes/tasks once
+        // If first sync (never synced before), queue all visible notes/tasks once
         val isInitialSync = s.lastSyncAt == 0L && !dirty.hasChanges
-        val noteIdsToPush = if (isInitialSync) allNotes.keys else dirty.dirtyNoteIds
+        val noteIdsToPush = (if (isInitialSync) visibleNotes.keys else dirty.dirtyNoteIds).filter { it in visibleNotes }.toSet()
         val taskIdsToPush = if (isInitialSync) allTasks.keys else dirty.dirtyTaskIds
         val delNotes = dirty.deletedNoteIds
         val delTasks = dirty.deletedTaskIds
@@ -64,7 +65,7 @@ class DiscreteSyncEngine(
 
         val neededMediaIds = HashSet<String>()
         noteIdsToPush.forEach { id ->
-            allNotes[id]?.mediaIdsCsv?.split(",")?.filter { it.isNotBlank() }?.forEach { mId ->
+            visibleNotes[id]?.mediaIdsCsv?.split(",")?.filter { it.isNotBlank() }?.forEach { mId ->
                 if (mId !in dirty.uploadedMediaIds) neededMediaIds.add(mId)
             }
         }
@@ -72,7 +73,14 @@ class DiscreteSyncEngine(
             allTasks[id]?.audioMediaId?.takeIf { it.isNotBlank() && it !in dirty.uploadedMediaIds }?.let { neededMediaIds.add(it) }
         }
         if (isInitialSync) {
-            allMedia.keys.forEach { if (it !in dirty.uploadedMediaIds) neededMediaIds.add(it) }
+            val visibleMediaIds = HashSet<String>()
+            visibleNotes.values.forEach { n ->
+                n.mediaIdsCsv.split(",").forEach { if (it.isNotBlank()) visibleMediaIds.add(it) }
+            }
+            allTasks.values.forEach { t ->
+                t.audioMediaId?.takeIf { it.isNotBlank() }?.let { visibleMediaIds.add(it) }
+            }
+            visibleMediaIds.forEach { if (it !in dirty.uploadedMediaIds) neededMediaIds.add(it) }
         }
 
         if (noteIdsToPush.isEmpty() && taskIdsToPush.isEmpty() && delNotes.isEmpty() && delTasks.isEmpty() && neededMediaIds.isEmpty() && !pushFolders) {
@@ -85,7 +93,7 @@ class DiscreteSyncEngine(
         if (hasSaf) {
             val safMsg = syncDiscreteToSaf(
                 treeUriStr = s.safSyncFolderUri!!,
-                notesToPush = noteIdsToPush.mapNotNull { allNotes[it] },
+                notesToPush = noteIdsToPush.mapNotNull { visibleNotes[it] },
                 deletedNoteIds = delNotes,
                 tasksToPush = taskIdsToPush.mapNotNull { allTasks[it] },
                 deletedTaskIds = delTasks,
@@ -100,7 +108,7 @@ class DiscreteSyncEngine(
                 token = s.githubToken.trim(),
                 repo = s.githubRepo.trim(),
                 branch = s.githubBranch.ifBlank { "main" },
-                notesToPush = noteIdsToPush.mapNotNull { allNotes[it] },
+                notesToPush = noteIdsToPush.mapNotNull { visibleNotes[it] },
                 deletedNoteIds = delNotes,
                 tasksToPush = taskIdsToPush.mapNotNull { allTasks[it] },
                 deletedTaskIds = delTasks,
