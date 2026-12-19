@@ -102,7 +102,7 @@ import com.notex.app.R
 import com.notex.app.data.FolderEntity
 import com.notex.app.data.MediaEntity
 import com.notex.app.data.MediaVaultManager
-import com.notex.app.data.NoteEntity
+import com.notex.app.data.NoteSummary
 import com.notex.app.model.AppSettings
 import com.notex.app.model.NoteKind
 import com.notex.app.model.NoteSkins
@@ -128,12 +128,12 @@ enum class MediaFilter(val label: String) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NotesHomeScreen(
-    notes: List<NoteEntity>,
+    notes: List<NoteSummary>,
     folders: List<FolderEntity>,
     mediaMap: Map<String, MediaEntity>,
     mediaVault: MediaVaultManager,
     settings: AppSettings,
-    onOpenNote: (NoteEntity) -> Unit,
+    onOpenNote: (NoteSummary) -> Unit,
     onCreateNote: (NoteKind, Boolean, String) -> Unit,
     onOpenDoodleQuick: () -> Unit,
     onOpenTemplates: () -> Unit,
@@ -253,9 +253,9 @@ fun NotesHomeScreen(
             }
             .sortedWith(
                 when (settings.sortMode) {
-                    SortMode.UPDATED_DESC -> compareByDescending<NoteEntity> { it.pinned }.thenByDescending { it.updatedAt }
-                    SortMode.CREATED_DESC -> compareByDescending<NoteEntity> { it.pinned }.thenByDescending { it.createdAt }
-                    SortMode.TITLE_ASC -> compareByDescending<NoteEntity> { it.pinned }.thenBy { it.title.lowercase() }
+                    SortMode.UPDATED_DESC -> compareByDescending<NoteSummary> { it.pinned }.thenByDescending { it.updatedAt }
+                    SortMode.CREATED_DESC -> compareByDescending<NoteSummary> { it.pinned }.thenByDescending { it.createdAt }
+                    SortMode.TITLE_ASC -> compareByDescending<NoteSummary> { it.pinned }.thenBy { it.title.lowercase() }
                 }
             )
             .toList()
@@ -794,7 +794,7 @@ private fun FolderPill(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NoteCard(
-    note: NoteEntity,
+    note: NoteSummary,
     isGrid: Boolean,
     isDark: Boolean,
     isSelected: Boolean,

@@ -35,6 +35,34 @@ data class NoteEntity(
     val firstMediaMime: String? = null
 )
 
+/**
+ * Lightweight projection for Home / Hidden Vault / Trash lists.
+ * Never loads blocksJson or mindMapJson into memory, keeping scroll & navigation
+ * fast even with thousands of notes.
+ */
+data class NoteSummary(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val folderId: String,
+    val skinId: String,
+    val tagsCsv: String,
+    val pinned: Boolean,
+    val favorite: Boolean,
+    val hidden: Boolean,
+    val deletedAt: Long?,
+    val reminderAt: Long?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val plainTextPreview: String,
+    val hasAudio: Boolean,
+    val hasDoodle: Boolean,
+    val checklistTotal: Int,
+    val checklistDone: Int,
+    val firstMediaId: String?,
+    val firstMediaMime: String?
+)
+
 @Entity(tableName = "folders")
 data class FolderEntity(
     @PrimaryKey val id: String,

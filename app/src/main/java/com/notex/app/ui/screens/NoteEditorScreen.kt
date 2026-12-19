@@ -109,6 +109,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -161,8 +162,12 @@ import com.notex.app.model.parseHexColorOrNull
 import com.notex.app.ui.theme.NoteXPalette
 import com.notex.app.ui.viewmodel.NoteXViewModel
 import com.notex.app.utils.MarkdownConverter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -224,7 +229,7 @@ fun NoteEditorScreen(
 
     val focusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     var focusedBlockId by remember { mutableStateOf(blocks.firstOrNull()?.id) }
-    var pendingFocusRequest by remember { mutableStateOf<Pair<String, Int>?>(null) } // blockId to cursorOffset
+    var pendingFocusRequest by remember { mutableStateOf<Triple<String, Int, Boolean>?>(null) } // blockId, cursorOffset, showKeyboard
 
     var showSkinsSheet by remember { mutableStateOf(false) }
     var showFormatSheet by remember { mutableStateOf(false) }
@@ -269,16 +274,15 @@ fun NoteEditorScreen(
         }
     }
 
-    // Focus requested block after composition attaches it (for Enter & Backspace merge & empty-area tap)
+    // Focus requested block immediately without unnecessary delay so Android IME stays open continuously
     LaunchedEffect(pendingFocusRequest, blocks.size) {
         val req = pendingFocusRequest ?: return@LaunchedEffect
-        val (targetId, _) = req
+        val (targetId, _, shouldShowKeyboard) = req
         val fr = focusRequesters[targetId]
         if (fr != null) {
-            delay(16)
             runCatching {
                 fr.requestFocus()
-                keyboard?.show()
+                if (shouldShowKeyboard) keyboard?.show()
             }
             pendingFocusRequest = null
         }
@@ -290,12 +294,13 @@ fun NoteEditorScreen(
         if (lastTextIdx >= 0 && lastTextIdx == blocks.lastIndex) {
             val b = blocks[lastTextIdx]
             focusedBlockId = b.id
-            pendingFocusRequest = b.id to Int.MAX_VALUE
+            focusRequesters[b.id]?.let { runCatching { it.requestFocus(); keyboard?.show() } }
+            pendingFocusRequest = Triple(b.id, Int.MAX_VALUE, true)
         } else {
             val nb = NoteBlock(type = BlockType.PARAGRAPH)
             blocks.add(nb)
             focusedBlockId = nb.id
-            pendingFocusRequest = nb.id to 0
+            pendingFocusRequest = Triple(nb.id, 0, true)
         }
     }
 
@@ -327,10 +332,32 @@ fun NoteEditorScreen(
         onConsumedDoodleResult()
     }
 
-    // Debounced auto-save (800ms keeps typing lag-free!)
-    LaunchedEffect(note.title, note.skinId, note.folderId, note.pinned, note.favorite, blocks.toList()) {
-        delay(800)
-        persistNow()
+    // Off-main-thread debounced auto-save & word/char count via snapshotFlow (zero per-keystroke list copy or Regex!)
+    var wordCount by remember { mutableIntStateOf(0) }
+    var charCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(initialNote.id) {
+        snapshotFlow {
+            // Only observe lightweight change keys rather than cloning on composition
+            listOf(note.title, note.skinId, note.folderId, note.pinned, note.favorite, blocks.size, blocks.hashCode())
+        }
+            .distinctUntilChanged()
+            .collectLatest {
+                delay(350)
+                val titleCopy = note.title
+                val textsCopy = blocks.map { it.text }
+                val (wc, cc) = withContext(Dispatchers.Default) {
+                    val c = titleCopy.length + textsCopy.sumOf { it.length }
+                    val w = buildString {
+                        append(titleCopy)
+                        textsCopy.forEach { if (it.isNotEmpty()) { append(' '); append(it) } }
+                    }.trim().let { if (it.isEmpty()) 0 else it.split(Regex("\\s+")).size }
+                    w to c
+                }
+                wordCount = wc
+                charCount = cc
+                delay(550)
+                persistNow()
+            }
     }
 
     // Recording timer & waveform sampler
@@ -444,12 +471,6 @@ fun NoteEditorScreen(
     val focusedIndex = blocks.indexOfFirst { it.id == focusedBlockId }.let { if (it >= 0) it else blocks.lastIndex }
     val focusedBlock = blocks.getOrNull(focusedIndex)
 
-    val wordCount = remember(note.title, blocks.size, blocks.sumOf { it.text.length }) {
-        val text = (note.title + " " + blocks.joinToString(" ") { it.text }).trim()
-        if (text.isEmpty()) 0 else text.split(Regex("\\s+")).size
-    }
-    val charCount = note.title.length + blocks.sumOf { it.text.length }
-
     fun shareFile(file: File, mime: String, chooserTitle: String) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -465,7 +486,7 @@ fun NoteEditorScreen(
         if (blk.type == BlockType.CHECKLIST || blk.type == BlockType.BULLET || blk.type == BlockType.NUMBERED) {
             pushUndo()
             blocks[index] = blk.copy(type = BlockType.PARAGRAPH, checked = false)
-            pendingFocusRequest = blk.id to 0
+            pendingFocusRequest = Triple(blk.id, 0, false)
             return
         }
         if (index <= 0) return
@@ -481,9 +502,11 @@ fun NoteEditorScreen(
         val prev = blocks[prevIdx]
         val joinOffset = prev.text.length
         blocks[prevIdx] = prev.copy(text = prev.text + blk.text)
-        blocks.removeAt(index)
+        // Transfer focus to previous line BEFORE removing current block so IME never loses focus or closes keyboard
         focusedBlockId = prev.id
-        pendingFocusRequest = prev.id to joinOffset
+        pendingFocusRequest = Triple(prev.id, joinOffset, false)
+        focusRequesters[prev.id]?.let { runCatching { it.requestFocus() } }
+        blocks.removeAt(index)
     }
 
     Scaffold(
@@ -743,12 +766,12 @@ fun NoteEditorScreen(
                             val cur = blocks.getOrNull(focusedIndex)
                             if (cur != null && cur.type == BlockType.PARAGRAPH && cur.text.isBlank()) {
                                 blocks[focusedIndex] = cur.copy(type = BlockType.CHECKLIST, checked = false)
-                                pendingFocusRequest = cur.id to 0
+                                pendingFocusRequest = Triple(cur.id, 0, false)
                             } else {
                                 val nb = NoteBlock(type = BlockType.CHECKLIST, checked = false)
                                 blocks.add((focusedIndex + 1).coerceAtMost(blocks.size), nb)
                                 focusedBlockId = nb.id
-                                pendingFocusRequest = nb.id to 0
+                                pendingFocusRequest = Triple(nb.id, 0, false)
                             }
                         }) {
                             Icon(Icons.Default.CheckBox, contentDescription = "Checklist", tint = accentColor)
@@ -800,7 +823,7 @@ fun NoteEditorScreen(
                             val nb = NoteBlock(type = BlockType.QUOTE)
                             blocks.add((focusedIndex + 1).coerceAtMost(blocks.size), nb)
                             focusedBlockId = nb.id
-                            pendingFocusRequest = nb.id to 0
+                            pendingFocusRequest = Triple(nb.id, 0, false)
                         }) {
                             Icon(Icons.Default.FormatQuote, contentDescription = "Excerpt", tint = fgColor)
                         }
@@ -881,11 +904,18 @@ fun NoteEditorScreen(
                 itemsIndexed(blocks, key = { _, b -> b.id }) { index, blk ->
                     val fr = focusRequesters.getOrPut(blk.id) { FocusRequester() }
                     val pendingCursorForThis = if (pendingFocusRequest?.first == blk.id) pendingFocusRequest?.second else null
+                    val numberedOrdinal = if (blk.type == BlockType.NUMBERED) {
+                        var num = 1
+                        for (k in index - 1 downTo 0) {
+                            if (blocks[k].type == BlockType.NUMBERED) num++ else break
+                        }
+                        num
+                    } else 0
 
                     BlockRowItem(
                         block = blk,
                         index = index,
-                        allBlocks = blocks,
+                        numberedOrdinal = numberedOrdinal,
                         focusRequester = fr,
                         requestedCursorOffset = pendingCursorForThis,
                         fgColor = fgColor,
@@ -910,17 +940,26 @@ fun NoteEditorScreen(
                         },
                         onEnterSplit = { textBefore, textAfter ->
                             pushUndo()
-                            blocks[index] = blk.copy(text = textBefore)
-                            val nextType = when (blk.type) {
-                                BlockType.CHECKLIST -> BlockType.CHECKLIST
-                                BlockType.BULLET -> BlockType.BULLET
-                                BlockType.NUMBERED -> BlockType.NUMBERED
-                                else -> BlockType.PARAGRAPH
+                            if ((blk.type == BlockType.CHECKLIST || blk.type == BlockType.BULLET || blk.type == BlockType.NUMBERED) &&
+                                textBefore.isBlank() && textAfter.isBlank()
+                            ) {
+                                // Pressing Enter on an empty checkbox/bullet/numbered line converts it to a normal paragraph
+                                blocks[index] = blk.copy(type = BlockType.PARAGRAPH, checked = false, text = "")
+                                focusedBlockId = blk.id
+                                pendingFocusRequest = Triple(blk.id, 0, false)
+                            } else {
+                                blocks[index] = blk.copy(text = textBefore)
+                                val nextType = when (blk.type) {
+                                    BlockType.CHECKLIST -> BlockType.CHECKLIST
+                                    BlockType.BULLET -> BlockType.BULLET
+                                    BlockType.NUMBERED -> BlockType.NUMBERED
+                                    else -> BlockType.PARAGRAPH
+                                }
+                                val nb = NoteBlock(type = nextType, indent = blk.indent, text = textAfter)
+                                blocks.add(index + 1, nb)
+                                focusedBlockId = nb.id
+                                pendingFocusRequest = Triple(nb.id, 0, false)
                             }
-                            val nb = NoteBlock(type = nextType, indent = blk.indent, text = textAfter)
-                            blocks.add(index + 1, nb)
-                            focusedBlockId = nb.id
-                            pendingFocusRequest = nb.id to 0
                         },
                         onBackspaceAtStart = { handleBackspaceAtLineStart(index) },
                         onDeleteBlock = {
@@ -1293,7 +1332,7 @@ fun NoteEditorScreen(
 private fun BlockRowItem(
     block: NoteBlock,
     index: Int,
-    allBlocks: List<NoteBlock>,
+    numberedOrdinal: Int,
     focusRequester: FocusRequester,
     requestedCursorOffset: Int?,
     fgColor: Color,
@@ -1478,17 +1517,29 @@ private fun BlockRowItem(
                 val initial = if (useSentinel) SENTINEL + block.text else block.text
                 mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
             }
+            // Track the latest text emitted by THIS field so stale recompositions never overwrite fast typing or jump the cursor
+            var lastEmittedText by remember(block.id) { mutableStateOf(block.text) }
 
-            // Sync external text changes (like undo, snapshot restore, or backspace merge)
+            // Sync ONLY genuinely external text changes (Undo/Redo, snapshot restore, backspace merge) or explicit cursor requests
             LaunchedEffect(block.text, requestedCursorOffset) {
+                val isExternalChange = block.text != lastEmittedText
+                val hasExplicitCursor = requestedCursorOffset != null
+                if (!isExternalChange && !hasExplicitCursor) return@LaunchedEffect
+
                 val expected = if (useSentinel) SENTINEL + block.text else block.text
                 val offset = requestedCursorOffset?.let { off ->
                     val rawOff = if (off == Int.MAX_VALUE) block.text.length else off.coerceIn(0, block.text.length)
                     if (useSentinel) rawOff + 1 else rawOff
                 }
-                if (tfv.text != expected || offset != null) {
-                    val sel = offset ?: tfv.selection.end.coerceIn(if (useSentinel) 1 else 0, expected.length)
-                    tfv = TextFieldValue(expected, TextRange(sel))
+                if (isExternalChange) {
+                    lastEmittedText = block.text
+                    val sel = offset ?: expected.length
+                    tfv = TextFieldValue(expected, TextRange(sel.coerceIn(if (useSentinel) 1 else 0, expected.length)))
+                } else if (offset != null) {
+                    // Explicit cursor move on the already-current text
+                    val curLen = tfv.text.length
+                    val safeSel = offset.coerceIn(if (useSentinel) 1 else 0, curLen)
+                    tfv = tfv.copy(selection = TextRange(safeSel))
                 }
             }
 
@@ -1521,11 +1572,7 @@ private fun BlockRowItem(
                 } else if (block.type == BlockType.BULLET) {
                     Text("•", color = accentColor, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 8.dp))
                 } else if (block.type == BlockType.NUMBERED) {
-                    var num = 1
-                    for (k in index - 1 downTo 0) {
-                        if (allBlocks[k].type == BlockType.NUMBERED) num++ else break
-                    }
-                    Text("$num.", color = accentColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 8.dp, top = 1.dp))
+                    Text("$numberedOrdinal.", color = accentColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 8.dp, top = 1.dp))
                 }
 
                 BasicTextField(
@@ -1543,6 +1590,7 @@ private fun BlockRowItem(
                             val nlIdx = cleanRaw.indexOf('\n')
                             val before = cleanRaw.substring(0, nlIdx).replace("\n", "")
                             val after = cleanRaw.substring(nlIdx + 1).replace("\n", "")
+                            lastEmittedText = before
                             tfv = TextFieldValue(
                                 if (useSentinel) SENTINEL + before else before,
                                 TextRange((if (useSentinel) 1 else 0) + before.length)
@@ -1551,17 +1599,25 @@ private fun BlockRowItem(
                             return@BasicTextField
                         }
 
-                        val clampedSelStart = if (useSentinel) incoming.selection.start.coerceAtLeast(1) else incoming.selection.start
-                        val clampedSelEnd = if (useSentinel) incoming.selection.end.coerceAtLeast(1) else incoming.selection.end
-                        val finalText = if (useSentinel) SENTINEL + cleanRaw else cleanRaw
-                        tfv = incoming.copy(
-                            text = finalText,
-                            selection = TextRange(
-                                clampedSelStart.coerceAtMost(finalText.length),
-                                clampedSelEnd.coerceAtMost(finalText.length)
-                            )
-                        )
-                        if (cleanRaw != block.text) {
+                        if (!useSentinel) {
+                            // Keep IME TextFieldValue (selection & composing range) completely untouched
+                            tfv = incoming
+                        } else {
+                            val minSel = 1
+                            val needsClamp = incoming.selection.start < minSel || incoming.selection.end < minSel
+                            tfv = if (needsClamp) {
+                                incoming.copy(
+                                    selection = TextRange(
+                                        incoming.selection.start.coerceIn(minSel, incoming.text.length),
+                                        incoming.selection.end.coerceIn(minSel, incoming.text.length)
+                                    )
+                                )
+                            } else {
+                                incoming
+                            }
+                        }
+                        if (cleanRaw != lastEmittedText) {
+                            lastEmittedText = cleanRaw
                             onUpdate(block.copy(text = cleanRaw))
                         }
                     },

@@ -10,6 +10,7 @@ import com.notex.app.data.FolderEntity
 import com.notex.app.data.MediaEntity
 import com.notex.app.data.NoteEntity
 import com.notex.app.data.NoteSnapshotEntity
+import com.notex.app.data.NoteSummary
 import com.notex.app.data.TaskEntity
 import com.notex.app.model.AppSettings
 import com.notex.app.model.BlockType
@@ -52,7 +53,7 @@ class NoteXViewModel(application: Application) : AndroidViewModel(application) {
 
     val settings: StateFlow<AppSettings> = settingsStore.settings
 
-    val allNotes: StateFlow<List<NoteEntity>> = db.noteDao().observeAll()
+    val noteSummaries: StateFlow<List<NoteSummary>> = db.noteDao().observeSummaries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val folders: StateFlow<List<FolderEntity>> = db.folderDao().observeAll()

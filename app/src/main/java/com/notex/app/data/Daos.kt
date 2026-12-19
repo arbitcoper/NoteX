@@ -11,6 +11,14 @@ interface NoteDao {
     @Query("SELECT * FROM notes ORDER BY pinned DESC, updatedAt DESC")
     fun observeAll(): Flow<List<NoteEntity>>
 
+    @Query(
+        "SELECT id, kind, title, folderId, skinId, tagsCsv, pinned, favorite, hidden, " +
+            "deletedAt, reminderAt, createdAt, updatedAt, plainTextPreview, " +
+            "hasAudio, hasDoodle, checklistTotal, checklistDone, firstMediaId, firstMediaMime " +
+            "FROM notes ORDER BY pinned DESC, updatedAt DESC"
+    )
+    fun observeSummaries(): Flow<List<NoteSummary>>
+
     @Query("SELECT * FROM notes")
     suspend fun getAllOnce(): List<NoteEntity>
 

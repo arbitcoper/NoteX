@@ -130,11 +130,6 @@ private fun NoteXRootApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val settings by vm.settings.collectAsState()
-    val notes by vm.allNotes.collectAsState()
-    val folders by vm.folders.collectAsState()
-    val tasks by vm.allTasks.collectAsState()
-    val mediaMap by vm.mediaMap.collectAsState()
-    val stats by vm.storageStats.collectAsState()
     val statusMsg by vm.statusMessage.collectAsState()
 
     var activeTab by remember { mutableStateOf(MainTab.NOTES) }
@@ -234,15 +229,21 @@ private fun NoteXRootApp(
                             .padding(pad)
                     ) {
                         if (activeTab == MainTab.NOTES) {
+                            val notes by vm.noteSummaries.collectAsState()
+                            val folders by vm.folders.collectAsState()
+                            val mediaMap by vm.mediaMap.collectAsState()
                             NotesHomeScreen(
                                 notes = notes,
                                 folders = folders,
                                 mediaMap = mediaMap,
                                 mediaVault = vm.mediaVault,
                                 settings = settings,
-                                onOpenNote = { n ->
-                                    route = if (n.kind == NoteKind.MIND_MAP.name) ScreenRoute.MindMap(n)
-                                    else ScreenRoute.Editor(n)
+                                onOpenNote = { summary ->
+                                    scope.launch {
+                                        val full = vm.getNoteById(summary.id) ?: return@launch
+                                        route = if (full.kind == NoteKind.MIND_MAP.name) ScreenRoute.MindMap(full)
+                                        else ScreenRoute.Editor(full)
+                                    }
                                 },
                                 onCreateNote = { kind, checklist, folderId ->
                                     scope.launch {
@@ -284,6 +285,7 @@ private fun NoteXRootApp(
                                 }
                             )
                         } else {
+                            val tasks by vm.allTasks.collectAsState()
                             TasksScreen(
                                 tasks = tasks,
                                 openComposerInitially = triggerTaskComposer,
@@ -326,6 +328,8 @@ private fun NoteXRootApp(
             }
 
             is ScreenRoute.Editor -> {
+                val folders by vm.folders.collectAsState()
+                val mediaMap by vm.mediaMap.collectAsState()
                 Box(modifier = Modifier.fillMaxSize()) {
                     NoteEditorScreen(
                         initialNote = cur.note,
@@ -414,14 +418,20 @@ private fun NoteXRootApp(
             }
 
             is ScreenRoute.HiddenVault -> {
+                val notes by vm.noteSummaries.collectAsState()
+                val mediaMap by vm.mediaMap.collectAsState()
                 HiddenVaultScreen(
                     notes = notes,
                     mediaMap = mediaMap,
                     mediaVault = vm.mediaVault,
                     settings = settings,
                     onBack = { route = ScreenRoute.Home },
-                    onOpenNote = { n ->
-                        route = if (n.kind == NoteKind.MIND_MAP.name) ScreenRoute.MindMap(n) else ScreenRoute.Editor(n)
+                    onOpenNote = { summary ->
+                        scope.launch {
+                            val full = vm.getNoteById(summary.id) ?: return@launch
+                            route = if (full.kind == NoteKind.MIND_MAP.name) ScreenRoute.MindMap(full)
+                            else ScreenRoute.Editor(full)
+                        }
                     },
                     onCreateHiddenNote = {
                         scope.launch {
@@ -440,6 +450,7 @@ private fun NoteXRootApp(
             }
 
             is ScreenRoute.Trash -> {
+                val notes by vm.noteSummaries.collectAsState()
                 TrashScreen(
                     notes = notes,
                     onBack = { route = ScreenRoute.Home },
@@ -459,6 +470,7 @@ private fun NoteXRootApp(
             }
 
             is ScreenRoute.BackupSync -> {
+                val stats by vm.storageStats.collectAsState()
                 Box(modifier = Modifier.fillMaxSize()) {
                     BackupSyncScreen(
                         vm = vm,

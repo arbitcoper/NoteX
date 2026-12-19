@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.notex.app.data.MediaEntity
 import com.notex.app.data.MediaVaultManager
-import com.notex.app.data.NoteEntity
+import com.notex.app.data.NoteSummary
 import com.notex.app.model.AppSettings
 import com.notex.app.model.ThemeMode
 import com.notex.app.ui.theme.NoteXPalette
@@ -60,7 +60,7 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrashScreen(
-    notes: List<NoteEntity>,
+    notes: List<NoteSummary>,
     onBack: () -> Unit,
     onRestore: (Set<String>) -> Unit,
     onDeleteForever: (Set<String>) -> Unit,
@@ -182,12 +182,12 @@ fun TrashScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HiddenVaultScreen(
-    notes: List<NoteEntity>,
+    notes: List<NoteSummary>,
     mediaMap: Map<String, MediaEntity>,
     mediaVault: MediaVaultManager,
     settings: AppSettings,
     onBack: () -> Unit,
-    onOpenNote: (NoteEntity) -> Unit,
+    onOpenNote: (NoteSummary) -> Unit,
     onCreateHiddenNote: () -> Unit,
     onUnhideNote: (String) -> Unit,
     onTrashNote: (String) -> Unit
