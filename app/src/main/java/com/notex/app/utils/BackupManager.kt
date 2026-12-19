@@ -786,10 +786,10 @@ class BackupManager(
         require(isEncrypted(encrypted)) { "Not a valid encrypted NoteX archive." }
         val salt = encrypted.sliceArray(4 until 20)
         val iv = encrypted.sliceArray(20 until 32)
-        val body = encrypted.sliceArray(32 until encrypted.size)
         val key = deriveKey(passphrase, salt)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-        return cipher.doFinal(body)
+        // Decrypt in-place from offset 32 to avoid allocating an extra 100+ MB sliceArray copy
+        return cipher.doFinal(encrypted, 32, encrypted.size - 32)
     }
 }

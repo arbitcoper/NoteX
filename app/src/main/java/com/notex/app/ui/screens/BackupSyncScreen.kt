@@ -522,9 +522,14 @@ fun BackupSyncScreen(
                     scope.launch {
                         runCatching {
                             pendingManifest = vm.backupManager.inspectBackup(bytes, restorePassphrase)
-                        }.onFailure {
+                        }.onFailure { err ->
                             pendingRestoreBytes = null
-                            vm.postMessage("Wrong passphrase or corrupt archive.")
+                            val detail = when (err) {
+                                is javax.crypto.AEADBadTagException -> "Wrong passphrase or corrupt archive."
+                                is OutOfMemoryError -> "Backup too large for available RAM (OutOfMemoryError)."
+                                else -> "Decrypt failed (${err.javaClass.simpleName}): ${err.message ?: "unknown error"}"
+                            }
+                            vm.postMessage(detail)
                         }
                     }
                 }) { Text("Decrypt") }
